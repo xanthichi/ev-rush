@@ -126,13 +126,18 @@ async function check(mobile){
     await page.waitForSelector('.flame',{state:'detached'})
     await leave()
     await choose('sui')
-    await page.evaluate(()=>{
+    const task=await page.evaluate(()=>{
       const sim=window.testDrive
       sim.shift('D')
-      for(let i=0;i<600&&!sim.state.task;i++){
-        sim.step(.1,{gas:sim.state.speed<10,brake:false,steer:0})
+      // Isolate the order flow from collisions, and cover every possible first pickup.
+      for(let i=0;i<1200&&!sim.state.task;i++){
+        const traffic=sim.state.npcs
+        for(let j=traffic.length-1;j>=0;j--)if(traffic[j].kind!=='passenger')traffic.splice(j,1)
+        sim.step(.25,{gas:true,brake:false,steer:0})
       }
+      return sim.state.task
     })
+    assert.equal(task,'code')
     await page.waitForSelector('#keypad')
     const code=await page.evaluate(()=>window.testDrive.state.tail)
     await shot('order')
