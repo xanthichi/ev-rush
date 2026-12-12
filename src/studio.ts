@@ -1,21 +1,23 @@
 import * as T from 'three'
-import {createCar} from './models'
+import {configureCar,createCar} from './models'
 import {reflectionMap} from './models/lighting'
 import {shapes} from './models/shapes'
 import type {Car} from './contracts'
 
 export function release(group:T.Object3D){
   const materials=new Set<T.Material>()
+  const geometries=new Set<T.BufferGeometry>()
   group.traverse(obj=>{
     if(!(obj instanceof T.Mesh || obj instanceof T.Line || obj instanceof T.Sprite))return
-    if(!(obj instanceof T.Sprite))obj.geometry.dispose()
+    if(!(obj instanceof T.Sprite))geometries.add(obj.geometry)
     for(const m of [obj.material].flat())materials.add(m)
   })
+  for(const g of geometries)g.dispose()
   for(const m of materials){if('map' in m && m.map instanceof T.Texture)m.map.dispose();m.dispose()}
   group.removeFromParent()
 }
 export function shade(id:string){
-  const {width,length,radius,wheelbase}=shapes[id]??shapes.mu7
+  const {width,length,wheelbase,axleOffset,tracks}=shapes[id]??shapes.mu7
   const canvas=document.createElement('canvas')
   canvas.width=256;canvas.height=512
   const c=canvas.getContext('2d')!
@@ -28,7 +30,7 @@ export function shade(id:string){
   }
   for(const x of [-1,1])for(const z of [-1,1]){
     c.filter='blur(2px)'
-    c.beginPath();c.ellipse(128+x*(width/2-radius*.28)*256/w,256+z*wheelbase*256/l,15,17,0,0,Math.PI*2);c.fill()
+    c.beginPath();c.ellipse(128+x*tracks[z<0?0:1]*128/w,256+(axleOffset+z*wheelbase/2)*512/l,15,17,0,0,Math.PI*2);c.fill()
   }
   const plane=new T.Mesh(new T.PlaneGeometry(w,l),new T.MeshBasicMaterial({
     map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1
@@ -142,14 +144,20 @@ export class Studio{
     this.cam.updateProjectionMatrix()
     this.dirty=true
   }
-  select(car:Car,paint:number,plate:string){
-    const same=this.body.name===car.id
-    if(same&&this.body.userData.color===car.colors[paint]&&this.body.userData.plate===plate)return
+  select(car:Car,paint:number,plate:string,detailed=true){
+    const same=this.body.name===car.id,color=car.colors[paint],data=this.body.userData
+    if(same&&data.detailed===detailed){
+      if(data.color===color&&data.plate===plate)return
+      configureCar(this.body.children[0] as T.Group,color,data.plate===plate?undefined:plate)
+      Object.assign(data,{color,plate})
+      this.dirty=true
+      return
+    }
     release(this.body)
     this.body=new T.Group()
     this.body.name=car.id
-    this.body.userData={color:car.colors[paint],plate}
-    const model=createCar(car.id,car.colors[paint],plate)
+    this.body.userData={color,plate,detailed}
+    const model=createCar(car.id,color,plate,detailed)
     const mirror=model.clone();mirror.scale.y=-1
     mirror.renderOrder=-4
     mirror.position.y=-.025
@@ -173,7 +181,7 @@ export class Studio{
     if(cached)return cached
     const scene=new T.Scene(),camera=new T.PerspectiveCamera(22,2.4,.1,50)
     scene.environment=this.env
-    const model=createCar(car.id,car.colors[0],'缅A·D88888')
+    const model=createCar(car.id,car.colors[0],'缅A·D88888',false)
     model.rotation.y=1.99
     const shadow=shade(car.id);shadow.rotation.z=1.99
     scene.add(model,shadow,...this.lights())

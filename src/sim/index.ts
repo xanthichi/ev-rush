@@ -225,7 +225,9 @@ class Trip implements Simulation {
     // A second contact or the curb may consume part of the displacement.
     // Keep the player in bounds, then give any remaining separation to traffic.
     d.s=clamp(d.s,0,track.length)
-    d.x=clamp(d.x,-boundary,boundary)
+    // Do not let a merging vehicle push an ADS car into opposing traffic.
+    const left=d.ads?Math.min(oldX,this.halfWidth+.12):-boundary
+    d.x=clamp(d.x,left,boundary)
     for(const a of this.traffic.actors){
       if(a.kind==='passenger'||Math.abs(d.s-a.s)>11||Math.abs(d.x-a.x)>8)continue
       const shape=this.shapes.get(a.kind)

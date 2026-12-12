@@ -86,6 +86,24 @@ test('high relative speed and long frames do not let a truck tunnel through a mo
   sim.dispose()
 })
 
+test('a truck collision with fire applies impact only once, then burns at 2.5 HP/s',async()=>{
+  const sim=await start(cars[5],()=>.01)
+  const d=sim.state,a=d.npcs[0] as Actor
+  d.npcs.splice(1)
+  Object.assign(a,{kind:'heavy',x:2,lane:2,s:12,speed:23,vs:-23,cruise:23,dir:-1,yaw:Math.PI})
+  for(let i=0;i<60&&!d.task;i++)sim.step(1/60,idle)
+  assert.equal(d.task,'fire')
+  assert.ok(Math.abs(d.hp-(100-17.5-12.5*23/45))<.001)
+  const hp=d.hp
+  sim.step(2,idle)
+  assert.equal(d.crashes,1)
+  assert.ok(Math.abs(d.hp-hp+5)<.001)
+  sim.solve()
+  sim.step(1,idle)
+  assert.ok(Math.abs(d.hp-hp+5)<.001)
+  sim.dispose()
+})
+
 test('a stopped lead vehicle stays solid with the throttle held, and steering still allows escape',async()=>{
   for(const kind of ['car','bus','truck'] as const){
     const {sim,d,add}=await setup('mu7')
@@ -126,5 +144,19 @@ test('a moving vehicle cannot squeeze the player through the curb or overlap at 
     const contact=car.contactShape({x:0,y:0},d.yaw,other,{x:npc.x-d.x,y:npc.s-d.s},npc.yaw,0)
     assert.ok(!contact||contact.distance>=-.002)
   }
+  sim.dispose()
+})
+
+test('ADS stays on the correct side when another vehicle merges into its flank',async()=>{
+  const {sim,d,add}=await setup('v800')
+  d.x=1.25;d.speed=11
+  const npc=add('ride',d.s+2.1,1,13)
+  Object.assign(npc,{x:3.54,lane:2,parked:0,aggressive:true})
+  sim.toggleADS()
+  for(let i=0;i<85;i++){
+    sim.step(1/60,idle)
+    assert.ok(d.x>=shapes.v800.width/2,'ADS crossed the center line')
+  }
+  assert.equal(d.crashes,0)
   sim.dispose()
 })

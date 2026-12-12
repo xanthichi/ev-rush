@@ -32,13 +32,16 @@ export class Race {
   private end=0
   private lost=0
   private tick=0
+  private slowFrames=0
+  private detailed:boolean
+  private quality:Profile['quality']
   private nextScore=0
   private scored=false
   private key=(e:KeyboardEvent)=>{if(!this.paused&&!this.end)this.tasks.digit(e.key)}
   static async create(studio:Studio,p:Profile,car:Car,paint:number,home:Action,restart:Action,settings:(back:Action)=>void){
     return new Race(studio,p,await start(car),paint,home,restart,settings)
   }
-  constructor(private studio:Studio,private p:Profile,private sim:Simulation,paint:number,private home:Action,private restart:Action,private settings:(back:Action)=>void){
+  constructor(private studio:Studio,private p:Profile,private sim:Simulation,private paint:number,private home:Action,private restart:Action,private settings:(back:Action)=>void){
     const car=sim.state.car,plate='缅A·'+p.plate
     this.scene.environment=studio.streetEnv()
     this.scene.environmentIntensity=.75
@@ -46,7 +49,9 @@ export class Race {
     sun.position.set(40,65,25)
     this.scene.add(sun,new T.HemisphereLight(0xf1f8ff,0xb5b7c5,1.6))
     this.city=new City(this.scene,plate,matchMedia('(pointer:coarse)').matches||innerHeight<550)
-    this.car=createCar(car.id,car.colors[paint],plate)
+    this.quality=p.quality
+    this.detailed=this.quality!=='low'
+    this.car=createCar(car.id,car.colors[paint],plate,this.detailed)
     this.wheel=createWheel(car.id);this.wheel.visible=false
     this.body.add(this.car,shade(car.id));this.scene.add(this.body,this.wheel)
     this.hud=new Hud(sim,()=>this.pause(),()=>this.pause(true))
@@ -57,9 +62,22 @@ export class Race {
     this.render(0)
     if(import.meta.env.DEV)Object.assign(window,{testDrive:sim})
   }
-  resize(quality:string){
+  private detail(high:boolean){
+    if(high===this.detailed)return
+    const {car}=this.sim.state
+    const replacement=createCar(car.id,car.colors[this.paint],'缅A·'+this.p.plate,high)
+    release(this.car)
+    this.car=replacement
+    this.body.add(replacement)
+    this.detailed=high
+  }
+  resize(quality:Profile['quality']){
     this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix()
-    if(quality==='auto')this.tick=0
+    if(this.quality!==quality){
+      this.quality=quality
+      this.tick=this.slowFrames=0
+      this.detail(quality!=='low')
+    }
     if(this.paused||this.scored)this.render(0)
   }
   pause(config=false){
@@ -93,11 +111,17 @@ export class Race {
     this.pitch+=((d.braking?-.018:this.hud.controls.gas?.012:0)*Math.min(v/4,1)-this.pitch)*Math.min(1,7*dt)
     this.body.position.set(x,-Math.max(0,travel-7)*.17,-s)
     this.body.rotation.set(-.168*Math.min(1,Math.max(0,travel-6)/2),d.finished?0:d.yaw,0)
-    this.car.rotation.set(this.pitch-(d.lostWheel?.058:0),0,d.lostWheel?.105:-this.hud.controls.steer*.026)
-    this.car.position.y=d.lostWheel?-.115:0
-    updateCar(this.car,{roll:this.roll,steer:this.hud.controls.steer,brake:d.braking,reverse,lostWheel:d.lostWheel,lights:track.time==='night'||track.weather!=='sunny'})
+    updateCar(this.car,{
+      roll:this.roll,steer:this.hud.controls.steer,brake:d.braking,reverse,lostWheel:d.lostWheel,
+      pitch:this.pitch,bank:-this.hud.controls.steer*.019*Math.min(1,v/9),
+      lights:track.time==='night'||track.weather!=='sunny',
+    })
     if(d.lostWheel){
-      if(!this.lost)this.wheel.position.set(x-model.width/2,model.radius,-s-model.wheelbase/2)
+      if(!this.lost){
+        this.wheel.position.set(-model.tracks[0]/2,model.radius,model.axleOffset-model.wheelbase/2)
+        this.body.localToWorld(this.wheel.position)
+        this.wheel.scale.x=-model.tireWidth[0]/(.662*model.radius)
+      }
       this.lost+=dt;this.wheel.position.z-=dt*(v+4)
       this.wheel.position.x-=dt*1.2;this.wheel.rotation.x-=dt*(v+4)/model.radius
     }else this.lost=0
@@ -188,11 +212,16 @@ export class Race {
     }
     this.hud.render()
     if(!d.blind)this.render(dt)
-    if(this.p.quality==='auto'&&!d.blind&&this.tick<90){
-      this.tick++
-      if(this.tick>10&&dt>.04&&this.studio.renderer.getPixelRatio()>.73){
-        const r=this.studio.renderer
-        r.setPixelRatio(Math.max(.7,r.getPixelRatio()-.15));this.tick+=7
+    if(this.quality==='auto'&&!d.blind&&!d.task){
+      // Ignore isolated stalls (shader compilation, focus changes and map loads).
+      if(dt>.032)this.slowFrames++
+      if(++this.tick>=45){
+        if(this.slowFrames>=25){
+          const r=this.studio.renderer
+          if(this.detailed)this.detail(false)
+          else if(r.getPixelRatio()>.73)r.setPixelRatio(Math.max(.7,r.getPixelRatio()-.15))
+        }
+        this.tick=this.slowFrames=0
       }
     }
   }

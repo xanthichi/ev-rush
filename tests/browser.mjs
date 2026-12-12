@@ -13,6 +13,8 @@ async function check(mobile){
   const mode=mobile?'mobile':'desktop'
   const page=await browser.newPage({viewport:mobile?{width:852,height:393}:{width:1440,height:900},hasTouch:mobile,isMobile:mobile})
   await page.addInitScript(()=>{
+    let seed=9876
+    Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/2**32
     const render=WebGL2RenderingContext.prototype.clear
     window.draws=0
     WebGL2RenderingContext.prototype.clear=function(...args){
@@ -196,13 +198,20 @@ async function check(mobile){
         cross:false,speed:23,cruise:23,vs:-23,vx:0,passed:false,hit:false})
     })
     await page.waitForFunction(()=>window.testDrive.state.crashes===1)
+    const impact=await page.evaluate(()=>{
+      const sim=window.testDrive,d=sim.state
+      const firstHP=d.hp
+      if(d.task==='fire')sim.solve()
+      return firstHP
+    })
+    assert.ok(impact>=69&&impact<=82.5,`truck impact hp ${impact}`)
     await shot('truck-contact')
     await page.waitForFunction(()=>window.testDrive.state.npcs.some(a=>a.id===3000&&a.s<742))
     const truck=await page.evaluate(()=>{
       const d=window.testDrive.state
       return [d.crashes,d.hp,d.s]
     })
-    assert.equal(truck[0],1);assert.ok(truck[1]>=70&&truck[1]<=82.5)
+    assert.equal(truck[0],1);assert.equal(truck[1],impact)
     assert.equal(truck[2],750)
     await page.evaluate(()=>{
       const d=window.testDrive.state

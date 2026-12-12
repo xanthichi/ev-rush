@@ -20,3 +20,25 @@ test('fast failures are not fastest finishes',async()=>{
   assert.equal(r.best,310);assert.ok(r.low<0&&r.high>0)
   sim.dispose()
 })
+
+test('damaged fields and removed swatches do not wipe valid driving history',t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'localStorage',previous)
+    else Reflect.deleteProperty(globalThis,'localStorage')
+  })
+  const row={runs:2,high:2,low:-8,best:326}
+  let json=JSON.stringify({paint:null,ranks:{tm3:row,mu7:{low:'oops'}},plate:'bad',volume:9,total:1324})
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>json}})
+  const p=load()
+  assert.match(p.plate,/^D[A-Z0-9]{5}$/)
+  assert.deepEqual(p.ranks,{tm3:row})
+  assert.deepEqual(p.paint,{})
+  assert.equal(p.total,1324)
+  assert.equal(p.volume,.55)
+  json=JSON.stringify({paint:{mu7:99,m10:1},car:'removed',ranks:null})
+  assert.deepEqual(load().paint,{m10:1})
+  assert.equal(load().car,'mu7')
+  json='{"car":'
+  assert.deepEqual(load().ranks,{})
+})

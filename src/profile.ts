@@ -1,4 +1,5 @@
 import type { Drive } from './contracts'
+import {cars} from './cars'
 
 export function score(d:Pick<Drive,'elapsed'|'hp'|'stars'|'failed'>){
   const parts=[
@@ -24,7 +25,23 @@ interface Save {
 }
 export function load():Save{
   const fresh:Save={plate:randomPlate(),car:'mu7',paint:{},volume:0.55,quality:'auto',total:0,wrecks:0,ranks:{}}
-  try {return {...fresh,...JSON.parse(localStorage.getItem('ev.rush.1') || '{}')}}catch{return fresh}
+  try{
+    const raw=JSON.parse(localStorage.getItem('ev.rush.1')||'{}')
+    if(!raw||typeof raw!=='object')return fresh
+    if(typeof raw.plate==='string'&&/^[A-Z0-9]{6}$/.test(raw.plate))fresh.plate=raw.plate
+    if(['auto','low','high'].includes(raw.quality))fresh.quality=raw.quality
+    if(Number.isFinite(raw.volume)&&raw.volume>=0&&raw.volume<=1)fresh.volume=raw.volume
+    if(Number.isFinite(raw.total)&&raw.total>=0)fresh.total=raw.total
+    if(Number.isSafeInteger(raw.wrecks)&&raw.wrecks>=0)fresh.wrecks=raw.wrecks
+    for(const car of cars){
+      if(raw.car===car.id)fresh.car=car.id
+      const paint=raw.paint?.[car.id],row=raw.ranks?.[car.id]
+      if(Number.isInteger(paint)&&paint>=0&&paint<car.colors.length)fresh.paint[car.id]=paint
+      if(row&&Number.isFinite(row.low)&&Number.isFinite(row.high)&&Number.isSafeInteger(row.runs)
+        &&(row.best===null||Number.isFinite(row.best)))fresh.ranks[car.id]=row
+    }
+  }catch{ /* Storage may be inaccessible or contain an incomplete write. */ }
+  return fresh
 }
 export function save(p:Save){
   try{localStorage.setItem('ev.rush.1',JSON.stringify(p))}catch{ /* Private tabs can still play. */ }

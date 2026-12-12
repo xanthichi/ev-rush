@@ -15,7 +15,7 @@ const canvas=$<HTMLCanvasElement>('#stage')
 $('#turn').innerHTML=`${icon('Smartphone',50)}请横屏驾驶`
 document.addEventListener('contextmenu',e=>e.preventDefault())
 window.addEventListener('pointerdown',()=>audio.init(p.volume),{once:true})
-window.addEventListener('webglcontextlost',e=>{e.preventDefault();race?.pause()})
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();race?.pause()})
 canvas.addEventListener('webglcontextrestored',()=>location.reload())
 function makeStudio(){
   try{return new Studio(canvas)}catch(e){
@@ -23,6 +23,9 @@ function makeStudio(){
   }
 }
 const studio=makeStudio()
+function preview(){
+  studio.select(car,paint,'缅A·'+p.plate,p.quality!=='low')
+}
 function resize(){
   const mobile=innerHeight<550 || matchMedia('(pointer:coarse)').matches
   const q=p.quality==='low'?.72:p.quality==='high'?1.75:race?(mobile?.95:1.15):1.6
@@ -46,7 +49,7 @@ function settings(back=close){
   vol.oninput=()=>{audio.volume(p.volume=+vol.value);save(p)}
   vol.onchange=()=>audio.play('beep')
   quality.value=p.quality
-  quality.onchange=()=>{p.quality=quality.value as typeof p.quality;save(p);resize()}
+  quality.onchange=()=>{p.quality=quality.value as typeof p.quality;save(p);resize();if(!race)preview()}
 }
 function history(){
   modal('驾驶记录',`<div class="summary">累计行驶 <b>${(p.total/1000).toFixed(2)} km</b>　报废 <b>${p.wrecks}</b></div>
@@ -66,7 +69,7 @@ function info(){
 function select(i:number){
   car=cars[i];paint=p.paint[car.id]??0
   p.car=car.id;save(p)
-  studio.select(car,paint,'缅A·'+p.plate);info()
+  preview();info()
 }
 function home(){
   race?.dispose();race=undefined
@@ -125,10 +128,10 @@ function custom(){
     const val=field.value.toUpperCase().replace(/[^A-Z0-9]/g,'')
     field.value=val
     $('#route').toggleAttribute('disabled',val.length!==6)
-    if(val.length===6){p.plate=val;save(p);studio.select(car,paint,'缅A·'+val)}
+    if(val.length===6){p.plate=val;save(p);preview()}
   }
   field.oninput=update
-  swatches.forEach((b,i)=>b.onclick=()=>{p.paint[car.id]=paint=i;save(p);sync();studio.select(car,i,'缅A·'+p.plate)})
+  swatches.forEach((b,i)=>b.onclick=()=>{p.paint[car.id]=paint=i;save(p);sync();preview()})
   bind('#random',()=>{field.value=randomPlate();update()})
   bind('#back',garage);bind('#route',route)
 }
