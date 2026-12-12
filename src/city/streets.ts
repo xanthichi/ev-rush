@@ -1,4 +1,4 @@
-import { segment, stopLine, track } from '../track'
+import { roadEdge, segment, stopLine, taperLength, track } from '../track'
 import { seeded } from './atlas'
 import { Batch, type Catalog } from './batch'
 
@@ -7,7 +7,7 @@ const white = 0xe6e8e4, yellow = 0xf5ba37, steel = 0x899ba8, black = 0x243349
 const curb = 0xabb5bd
 const crossing = (s:number, radius:number) => track.crossings.some(c=>Math.abs(c-s)<radius)
 const zone = (s:number) => track.segments.indexOf(segment(s))
-const edge = (s:number) => segment(s).lanes * 4
+const edge = roadEdge
 const trees = [0x488250,0x69a245,0x648e38,0x478d63,0x71aa55]
 const facades = [0x7d9db0,0x7294a3,0xbdcbca,0x4c6470,0xf2e6d0,0xdde3eb,0xcca98a,0xb2c4c9]
 
@@ -142,8 +142,9 @@ function roadside(b:Batch,dir:number,s:number,rand:()=>number) {
   if (crossing(s,8)) return
   const x=dir*(w+1.624)
   if (overpass || highway) {
-    b.box(overpass?0xa7b1b9:0xb1b89b,dir*(w+1.6),.33,s,.494,.67,10)
-    b.box(0xd5dce0,dir*(w+1.568),.799,s,.304,.231,10)
+    const shift=edge(s-5)-edge(s+5),angle=dir*Math.atan2(shift,10),length=Math.hypot(10,shift)
+    b.box(overpass?0xa7b1b9:0xb1b89b,dir*(w+1.6),.33,s,.494,.67,length,angle)
+    b.box(0xd5dce0,dir*(w+1.568),.799,s,.304,.231,length,angle)
     b.box(white,dir*(w+1.285),.453,s,.06,.18,.807)
     b.box(yellow,dir*(w+1.25),.453,s,.029,.119,.634)
     if (overpass) {
@@ -176,13 +177,14 @@ function roadside(b:Batch,dir:number,s:number,rand:()=>number) {
 
 function tenMeters(b:Batch,s:number,rand:()=>number) {
   const w=edge(s), z=zone(s)
-  b.road(0,0,s,2*(w+1.58),10)
+  b.road(0,0,s,2*(Math.max(edge(s-5),w)+1.58),10)
   if (z!==3) b.box(z===4?0x6e9d50:0x9aa1a0,0,-.234,s,220,.163,10)
   for (const dir of [-1,1]) {
     if (!crossing(s,9)) {
       b.box(yellow,.135*dir,.008,s,.109,.008,10)
-      b.box(white,dir*w,.007,s,.149,.008,10)
-      if (w>4) b.box(white,dir*4,.009,s,.179,.011,4)
+      const shift=edge(s-5)-edge(s+5)
+      b.box(white,dir*w,.007,s,.149,.008,Math.hypot(10,shift),dir*Math.atan2(shift,10))
+      if (w===8) b.box(white,dir*4,.009,s,.179,.011,4)
     }
     roadside(b,dir,s,rand)
   }
@@ -274,8 +276,10 @@ export function street(catalog:Catalog,start:number,mobile:boolean) {
     if (i && item.lanes<track.segments[i-1].lanes) {
       const s=item.s
       for (const dir of [-1,1]) {
-        b.box(white,dir*6,.021,s-18,.19,.023,36.223,dir*.111)
-        for (let j=0;j<9;j++) b.box(white,dir*(6.201+j*.202),.013,s-2-j*3.592,.129,.019,4-j*.419,dir*1.147)
+        for(let j=0;j<8;j++){
+          const at=s-(j+.5)*taperLength/8
+          b.box(yellow,dir*(edge(at)+1.26),.55,at,.068,.18,1.3,dir*Math.atan(4/taperLength))
+        }
       }
     }
   }

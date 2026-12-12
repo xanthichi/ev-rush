@@ -8,7 +8,7 @@ import {Tasks} from './tasks'
 import {start} from './sim'
 import {Studio,release,shade} from './studio'
 import {audio} from './sound'
-import {track} from './track'
+import {motionScale,track} from './track'
 import {app,$,bind,modal,close,icon} from './ui'
 import {score,record,time,type load} from './profile'
 
@@ -29,6 +29,7 @@ export class Race {
   private roll=0
   private pitch=0
   private shake=0
+  private obstruction=0
   private end=0
   private lost=0
   private tick=0
@@ -106,14 +107,15 @@ export class Race {
     const travel=d.finished?Math.min(24,Math.max(0,(this.end-2)*4)):0
     const s=d.s+travel,x=d.finished?T.MathUtils.lerp(d.x,2,Math.min(1,this.end)):d.x
     const reverse=d.gear==='R'
+    this.studio.renderer.domElement.classList.toggle('rear-view',reverse&&!d.finished&&!d.task)
     const model=shapes[d.car.id]??shapes.mu7
-    this.roll+=(d.finished&&travel>0?4:d.speed)*dt/model.radius
-    this.pitch+=((d.braking?-.018:this.hud.controls.gas?.012:0)*Math.min(v/4,1)-this.pitch)*Math.min(1,7*dt)
+    this.roll+=(d.finished&&travel>0?4:d.speed*motionScale+d.recoil)*dt/model.radius
+    this.pitch+=((d.braking?-.018:this.hud.controls.gas?.012:0)*Math.min(v/4,1)+d.recoil*.006-this.pitch)*Math.min(1,10*dt)
     this.body.position.set(x,-Math.max(0,travel-7)*.17,-s)
     this.body.rotation.set(-.168*Math.min(1,Math.max(0,travel-6)/2),d.finished?0:d.yaw,0)
     updateCar(this.car,{
       roll:this.roll,steer:this.hud.controls.steer,brake:d.braking,reverse,lostWheel:d.lostWheel,
-      pitch:this.pitch,bank:-this.hud.controls.steer*.019*Math.min(1,v/9),
+      pitch:this.pitch,bank:-this.hud.controls.steer*.019*Math.min(1,v/9)-d.sway*.009,
       lights:track.time==='night'||track.weather!=='sunny',
     })
     if(d.lostWheel){
@@ -122,8 +124,8 @@ export class Race {
         this.body.localToWorld(this.wheel.position)
         this.wheel.scale.x=-model.tireWidth[0]/(.662*model.radius)
       }
-      this.lost+=dt;this.wheel.position.z-=dt*(v+4)
-      this.wheel.position.x-=dt*1.2;this.wheel.rotation.x-=dt*(v+4)/model.radius
+      this.lost+=dt;this.wheel.position.z-=dt*(v*motionScale+4)
+      this.wheel.position.x-=dt*1.2;this.wheel.rotation.x-=dt*(v*motionScale+4)/model.radius
     }else this.lost=0
     this.wheel.visible=d.lostWheel&&this.lost<4
     this.shake=Math.max(0,this.shake-3*dt)
@@ -136,9 +138,19 @@ export class Race {
     }else if(d.task==='fire'){
       cam.position.set(x>0?x-5:x+5,3.2,-s-.5);cam.lookAt(x,.85,-s)
     }else{
-      const orbit=this.hud.orbit+(reverse?Math.PI:0)
-      const dist=9.35+zoom*.8+this.pitch*12
-      cam.position.set(x+Math.sin(orbit)*dist+this.shake*(Math.random()-.5),3.55+zoom*.25,-s+Math.cos(orbit)*dist)
+      const orbit=reverse?Math.PI-this.hud.orbit:this.hud.orbit
+      // Clear the roof of a queued truck behind the player.
+      let obstruction=0
+      for(const a of d.npcs){
+        if(!['bus','heavy','truck','van'].includes(a.kind))continue
+        const behind=(s-a.s)*Math.cos(orbit)+(a.x-x)*Math.sin(orbit)
+        const offset=(a.x-x)*Math.cos(orbit)-(s-a.s)*Math.sin(orbit)
+        if(behind<4)continue
+        obstruction=Math.max(obstruction,T.MathUtils.clamp((18-behind)/7,0,1)*T.MathUtils.clamp((3-Math.abs(offset))/1.4,0,1))
+      }
+      this.obstruction=T.MathUtils.damp(this.obstruction,obstruction,12,dt)
+      const dist=9.35+zoom*.8+this.pitch*12-3.9*this.obstruction
+      cam.position.set(x+Math.sin(orbit)*dist+this.shake*(Math.random()-.5),3.55+zoom*.25+3.5*this.obstruction,-s+Math.cos(orbit)*dist)
       cam.lookAt(x-Math.sin(orbit)*1.7,.25+this.shake*(Math.random()-.5),-s-Math.cos(orbit)*1.7)
     }
     this.city.update(d,this.end)
@@ -148,7 +160,7 @@ export class Race {
     const d=this.sim.state
     const rows:Record<string,string|number>={
       '完成时间':time(d.elapsed),'剩余健康度':Math.ceil(d.hp)+'%','最高时速':(d.maxSpeed*3.6).toFixed(1)+' km/h',
-      '平均时速':(d.distance*3.6/Math.max(.01,d.elapsed)).toFixed(1)+' km/h','行驶里程':(d.distance/1000).toFixed(2)+' km',
+      '平均时速':(d.distance*3.6/motionScale/Math.max(.01,d.elapsed)).toFixed(1)+' km/h','行驶里程':(d.distance/1000).toFixed(2)+' km',
       '通缉等级':d.stars,'碰撞次数':d.crashes,'违法次数':d.violations,...d.stats
     }
     app.innerHTML=`<section class="results"><h1>${d.failed?'车辆报废 · ':''}得分</h1><div id="points">0</div>
@@ -226,6 +238,7 @@ export class Race {
     }
   }
   dispose(){
+    this.studio.renderer.domElement.classList.remove('rear-view')
     this.hud.dispose();this.sim.dispose();this.city.dispose();release(this.scene)
     window.removeEventListener('keydown',this.key)
     audio.silence()

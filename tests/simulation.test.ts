@@ -52,7 +52,7 @@ test('automatic braking and ads survive a snapped pedal; only open eyes allow di
   sim.shift('D')
   sim.step(.1, brake)
   assert.ok(d.broken)
-  assert.equal(d.hp,95)
+  assert.equal(d.hp,97.5)
   sim.toggleADS()
   assert.ok(d.blind && d.ads)
   sim.toggleADS()
@@ -66,7 +66,7 @@ test('automatic braking and ads survive a snapped pedal; only open eyes allow di
   sim.toggleADS()
   assert.ok(!d.blind && !d.ads)
   sim.rescue()
-  assert.ok(d.broken && d.hp === 95)
+  assert.ok(d.broken && d.hp === 97.5)
   assert.ok(d.elapsed >= 18.19)
 })
 
@@ -129,7 +129,7 @@ test('a wheel detaches in the current lane, coasts and stops; the repair still c
   assert.ok(d.elapsed>6)
   sim.solve()
   assert.equal(d.task,null)
-  assert.equal(d.hp,92.5)
+  assert.equal(d.hp,96.25)
   assert.equal(d.lostWheel,false)
   assert.equal(d.stats['更换轮胎'],1)
 })
@@ -176,7 +176,7 @@ test('collision fires are separate from the guaranteed Tm3 fire and fire damage 
   assert.equal(d.task,'fire')
   const hp = d.hp
   sim.step(2,idle)
-  assert.ok(Math.abs(d.hp-hp+5)<.001)
+  assert.ok(Math.abs(d.hp-hp+2.5)<.001)
   sim.solve()
   chance=.5
   d.speed=10
@@ -184,7 +184,7 @@ test('collision fires are separate from the guaranteed Tm3 fire and fire damage 
   sim.step(.1,gas)
   assert.equal(d.task,'fire')
   assert.equal(d.stats['自燃次数'],2)
-  sim.step(45,idle)
+  sim.step(85,idle)
   assert.equal(d.failed,true)
   assert.equal(d.hp,0)
 })
@@ -202,11 +202,43 @@ test('a zero steering command never counters a MU7 grip event automatically', as
   assert.equal(input.steer,0)
 })
 
-test('Mega trucks target a lane at spawn and keep at least one escape lane', async () => {
+test('MU7 checks for a slide every 20 seconds at 20% coasting or 50% on throttle',async()=>{
+  for(const input of [idle,gas]){
+    const rate=input.gas?.5:.2
+    for(const roll of [rate-.001,rate]){
+      const sim=await start(car('mu7'),()=>roll),d=sim.state
+      sim.shift('D')
+      d.elapsed=19.95;d.speed=15
+      sim.step(.15,input)
+      assert.equal(d.stats['失控次数'],Number(roll<rate))
+      sim.dispose()
+    }
+  }
+})
+
+test('MU7 rolls repeatedly without releasing the accelerator',async()=>{
+  const sim=await start(car('mu7'),()=>.4),d=sim.state
+  sim.shift('D')
+  for(let i=0;i<240;i++){
+    noCars(d)
+    d.s=1800;d.x=2;d.speed=10
+    sim.step(.25,gas)
+  }
+  assert.equal(d.stats['失控次数'],3)
+  sim.dispose()
+})
+
+test('Mega trucks arrive at 30% frequency and keep at least one escape lane', async () => {
   const sim = await start(car('mega'),()=>.15)
   const d = sim.state
   sim.shift('D')
-  sim.step(4,gas)
+  d.speed=8
+  for(let i=0;i<50;i++){
+    noCars(d)
+    assert.equal(d.stats['遭遇重卡'],0)
+    sim.step(.25,gas)
+  }
+  sim.step(.05,gas)
   const lanes = d.npcs.filter(a=>a.kind==='heavy').map(a=>a.x)
   assert.ok(lanes.includes(2) && !lanes.includes(6))
   assert.equal(lanes.length,3)
@@ -244,6 +276,64 @@ test('fifteen riders include two to four orders, each requiring a complete stop 
     assert.equal(d.stats['完成订单'],expected)
     assert.equal(d.stats['累计乘客'],expected)
   }
+})
+
+test('a voluntary ride replaces an assigned pickup and counts only once at delivery',async()=>{
+  const sim=await start(car('sui'),()=>.5),d=sim.state
+  d.x=6.8;d.s=60
+  sim.step(.1,idle)
+  assert.ok(d.offer && d.offer.drop-d.s>=180)
+  sim.answerRide(false)
+  sim.step(.5,idle)
+  assert.equal(d.offer,null)
+  assert.equal(d.task,null)
+  d.s=260
+  sim.step(.1,idle)
+  sim.answerRide(true)
+  sim.answerRide(true)
+  sim.step(1,idle)
+  assert.equal(d.task,'code')
+  assert.equal(d.gear,'P')
+  sim.solve()
+  assert.equal(d.stats['完成订单'],0)
+  d.s=d.stop!
+  sim.step(.1,idle)
+  assert.equal(d.stats['主动接单'],1)
+  assert.equal(d.stats['完成订单'],1)
+  sim.shift('D')
+  for(let i=0;i<1200&&!d.finished;i++){
+    noCars(d)
+    sim.step(.25,gas)
+    if(d.task==='code'){
+      sim.solve()
+      d.s=d.stop!;d.speed=0
+      d.x=d.s>5270?2.9:6.9
+      sim.step(.1,idle)
+    }
+  }
+  assert.equal(d.stats['完成订单'],3)
+  assert.equal(d.stats['高速大单'],1)
+  assert.ok(d.finished)
+  sim.dispose()
+})
+
+test('cross-city bookings span the freeway and cannot be delivered on it',async()=>{
+  const sim=await start(car('sui'),()=>.5),d=sim.state
+  d.s=1070;d.x=6.5
+  sim.step(.1,idle)
+  assert.ok(d.offer?.express && d.offer.drop>=5270 && d.offer.drop-d.s>4000)
+  sim.answerRide(true)
+  sim.step(1,idle)
+  sim.solve()
+  assert.ok(d.stop!>5270)
+  d.s=4200
+  sim.step(.1,idle)
+  assert.equal(d.stats['完成订单'],0)
+  d.s=d.stop!;d.x=2.9
+  sim.step(.1,idle)
+  assert.equal(d.stats['完成订单'],1)
+  assert.equal(d.stats['高速大单'],1)
+  sim.dispose()
 })
 
 test('ADS traverses traffic and every intersection in a full trip with a fixed seed', async () => {

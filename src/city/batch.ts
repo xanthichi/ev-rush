@@ -92,9 +92,9 @@ export class Batch extends Group {
   private local = false
   constructor(readonly catalog: Catalog, readonly dynamic = false) { super() }
 
-  anchor(x: number, y: number, s: number, yaw: number) {
+  anchor(x: number, y: number, s: number, yaw: number, pitch=0, bank=0) {
     this.local = true
-    this.transform.makeRotationY(yaw).setPosition(x, y, -s)
+    this.transform.makeRotationFromEuler(rotation.set(pitch,yaw,bank)).setPosition(x, y, -s)
   }
 
   reset() { this.local = false }

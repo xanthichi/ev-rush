@@ -6,7 +6,6 @@ import {app,$,bind,hold,icon,tool} from './ui'
 import {track,segment,light,indicatedSpeed} from './track'
 import './hud.css'
 
-const gears:Gear[]=['R','P','D']
 function steering(id:string){
   const yoke=id==='mega'||id==='m10'||id==='v800', y=id==='mu7'?88:96
   return `<svg viewBox="0 0 200 200" class="rim">
@@ -40,8 +39,11 @@ export class Hud{
   private signals=''
   private lastTime=-1
   private lastGear=''
+  private gears:Gear[]
   constructor(private sim:Simulation,pause:()=>void,settings:()=>void){
     const id=sim.state.car.id,tm=id==='tm3'
+    const gears:Gear[]=tm?['D','P','R']:['R','P','D']
+    this.gears=gears
     const speed='<div id="readout"><b id="speed">0</b><small>km/h</small></div>'
     const shifter=`<div id="shifter" title="上下拖动换挡" role="slider" aria-label="换挡杆" aria-valuemin="0" aria-valuemax="2"><div id="stalk"></div><div id="gears">${gears.map(g=>`<span>${g}</span>`).join('')}</div></div>`
     app.className=`race ${id}`
@@ -54,8 +56,14 @@ export class Hud{
         ${['m10','v800'].includes(id)?'<button id="ads">开启 ADS</button>':''}</div></div>
       <div id="feet">${['gas','brake'].map((key,i)=>`<button id="${key}" class="pedal"><i></i><span>${i?'刹车':'油门'}</span></button>`).join('')}</div>
       <div id="speech" hidden></div><b id="aeb" hidden>请抬脚</b><b id="count"></b><div id="flash"></div>
+      ${id==='sui'?`<section id="rideOffer" hidden>
+        <div>${icon('MapPin',18)}<strong></strong><span></span></div>
+        <button id="declineRide">不接</button><button id="acceptRide">接单</button>
+      </section>`:''}
       <div id="citation" role="status" hidden>${icon('Camera',18)}<span></span></div>
-    </section><section id="task"></section><div id="sleep"><button id="eye">${icon('Eye')}睁眼</button></div>
+    </section><section id="task"></section><div id="sleep">
+      <div class="snore" aria-hidden="true"><i>Z</i><i>Z</i><i>Z</i></div>
+      <button id="eye">${icon('Eye')}睁眼</button></div>
     <nav id="tools">${tool('settings','设置','Settings2')}${tool('pause','暂停','Pause')}</nav>`
     bind('#pause',pause);bind('#settings',settings)
     const stop=()=>this.clear()
@@ -100,6 +108,10 @@ export class Hud{
       lever.style.removeProperty('--drag')
     })
     bind('#eye',()=>{if(!this.locked)sim.openEyes()})
+    if(id==='sui'){
+      bind('#acceptRide',()=>{if(!this.locked)sim.answerRide(true)})
+      bind('#declineRide',()=>{if(!this.locked)sim.answerRide(false)})
+    }
     if($('#ads'))bind('#ads',()=>{if(!this.locked)sim.toggleADS()})
     bind('#map',()=>{if(!this.locked&&!sim.state.ads)$('#pad').classList.toggle('wide')})
     $('#ads')?.addEventListener('click',e=>{e.stopPropagation();$('#pad').classList.remove('wide')})
@@ -140,14 +152,26 @@ export class Hud{
     $('#brake').classList.toggle('pressed',this.controls.brake&&!d.broken)
     $('#brake').classList.toggle('broken',d.broken)
     if(this.lastGear!==d.gear){
-      const gear=gears.indexOf(d.gear)
+      const gear=this.gears.indexOf(d.gear)
       this.lastGear=d.gear
       $('#shifter').style.setProperty('--pos',String(gear-1))
       $('#shifter').setAttribute('aria-valuenow',String(gear))
+      $('#shifter').setAttribute('aria-valuetext',d.gear)
       Array.from($('#gears').children).forEach((el,i)=>el.classList.toggle('active',i===gear))
     }
     $('#aeb').hidden=!d.aeb
     $('#speech').hidden=!d.bubble
+    if(d.car.id==='sui'){
+      const panel=$('#rideOffer')
+      panel.hidden=!d.offer||!!d.task
+      if(d.offer && panel.dataset.pickup!==String(d.offer.pickup)){
+        const {pickup,drop,express}=d.offer
+        panel.dataset.pickup=String(pickup)
+        $('#pad').classList.remove('wide')
+        $('#rideOffer strong').textContent=(express?'高速大单 · ':'去 ')+segment(drop).name
+        $('#rideOffer span').textContent=drop-pickup>=1000?((drop-pickup)/1000).toFixed(2)+' km':`${drop-pickup} m`
+      }
+    }
     if(d.bubble&&$('#speech').textContent!==d.bubble)$('#speech').textContent=d.bubble
     const ads=$('#ads'),label=d.ads?'退出 ADS':'开启 ADS'
     if(ads&&ads.textContent!==label)ads.textContent=label

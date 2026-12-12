@@ -4,6 +4,7 @@ import type { Batch } from './batch'
 
 const colors = [0xc23b3b,0xb3c7ce,0x385475,0xcdcbd0,0xd9dde0,0x445555,0xececec,0x373945,0x7da4b3]
 const shirts = [0xffb04f,0xeb7463,0x3d759e,0x56a992,0xe9eef3,0xf290c1]
+const truckPaint=[0xbd2925,0xff9d25,0x238574,0x2a5892,0xe5e7e9,0x6c4959]
 const black = 0x212531, steel = 0x989fa8
 const halfTurn = Math.PI / 2
 
@@ -21,7 +22,7 @@ function pedestrian(b:Batch, n:NPC, time:number) {
   const walking=!riding&&!waving&&n.speed>.01
   const phase=time*8+n.id
   const h = riding ? .09 : walking ? .024*Math.sin(phase)**2 : 0
-  b.shape('shadow',0xffffff,0,.018,0, .85,1,riding ? 2 : 1)
+  if(!n.flight)b.shape('shadow',0xffffff,0,.018,0, .85,1,riding ? 2 : 1)
   if (riding) {
     for (const d of [-.59,.59]) {
       b.shape('wheel',black,0,.23,d,.15,.46,.46)
@@ -114,7 +115,7 @@ function car(b:Batch,n:NPC,close:boolean) {
 
 function hauler(b:Batch,n:NPC,close:boolean) {
   const bus = n.kind === 'bus', heavy = n.kind === 'heavy'
-  const paint = heavy ? 0xbd2925 : 0x298dc0
+  const paint = heavy ? truckPaint[n.id%truckPaint.length] : 0x298dc0
   if (bus) {
     b.box(0xeeeedd,0,1.738,0,2.439,2.923,9.96)
     b.box(0x283c49,0,2.15,0,2.457,1.582,9.991)
@@ -186,7 +187,13 @@ export function traffic(b:Batch,state:Drive,finishSeconds:number,range:number) {
   for (const n of state.npcs) {
     const distance = Math.abs(n.s-state.s)
     if (distance>range) continue
-    b.anchor(n.x,0,n.s,n.yaw)
+    if(n.flight){
+      const {time,duration,vx}=n.flight
+      const t=time/duration, tilt=Math.sin(Math.PI*t)
+      b.reset()
+      b.shape('shadow',0xffffff,n.x,.018,n.s,1,1,1.5)
+      b.anchor(n.x,7*time*(duration-time),n.s,n.yaw,tilt*1.1,Math.sign(vx)*tilt*.8)
+    }else b.anchor(n.x,0,n.s,n.yaw)
     switch(n.kind) {
       case 'person': case 'passenger': case 'bike':
         pedestrian(b,n,state.elapsed)

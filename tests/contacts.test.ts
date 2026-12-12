@@ -34,9 +34,23 @@ test('the black MPV can pull off either shoulder in D or R at the second interse
     d.x=8.4*side
     sim.step(1,gas)
     assert.ok(d.speed*dir>1,`cannot start in ${gear}`)
-    sim.step(1.3,{...gas,steer:-dir*side*.5})
+    sim.step(1.3,{...gas,steer:-side*.5})
     assert.ok((d.s-750)*dir>3 && Math.abs(d.x)<7.6,`${gear} x=${d.x} s=${d.s}`)
     assert.equal(d.crashes,1)
+    sim.dispose()
+  }
+})
+
+test('the tail follows the steering wheel when reversing either way',async()=>{
+  for(const steer of [-.5,.5]){
+    const {sim,d}=await setup('tm3')
+    sim.shift('R')
+    d.s=3050
+    const x=d.x
+    sim.step(1.2,{...gas,steer})
+    assert.ok(d.s<3050 && d.speed<0)
+    assert.ok((d.x-x)*steer>0)
+    assert.ok(d.yaw*steer>0)
     sim.dispose()
   }
 })
@@ -65,12 +79,121 @@ test('oncoming heavy truck hits a stationary car once and never passes through i
         assert.ok(truck.s-d.s>=shapes.mega.length/2+4.5-.002,`truck crossed in ${gear}: ${truck.s-d.s}`)
       }
     }
-    assert.equal(d.s,750)
+    assert.ok(d.s<748 && d.s>741,`unexpected recoil in ${gear}: ${d.s}`)
+    assert.equal(d.recoil,0)
+    assert.equal(d.gear,gear)
     assert.equal(d.crashes,1)
-    assert.ok(d.hp>=70&&d.hp<=82.5)
+    assert.ok(d.hp>=85&&d.hp<=91.25)
     assert.equal(d.cues.filter(c=>c==='crash').length,1)
     assert.ok(truck.s<d.s-8,'truck should leave the lane after the impact')
     assert.equal(d.stats['躲避重卡'],0)
+    sim.dispose()
+  }
+})
+
+test('two-way single lanes queue on their own side even for a player stopped on the yellow lines',async()=>{
+  for(const mode of ['P','D','R','repair'] as const){
+    const {sim,d,add}=await setup('v800')
+    d.s=5670
+    if(mode==='repair')d.task='tire'
+    else sim.shift(mode)
+    const queue=[]
+    for(const dir of [-1,1]){
+      d.x=2*dir
+      queue.push(add('truck',d.s-dir*24,dir,13),add('bus',d.s-dir*42,dir,13),add('ride',d.s-dir*58,dir,13))
+    }
+    d.x=0
+    for(let i=0;i<600;i++){
+      sim.step(1/60,idle)
+      for(const a of queue){
+        assert.ok(a.lane*a.dir>0 && a.x*a.dir>halfSize[a.kind][0],`${mode}: ${a.kind} crossed center`)
+        assert.ok((d.s-a.s)*a.dir>halfSize[a.kind][1]+shapes.v800.length/2)
+        for(const b of queue)if(a!==b&&a.dir===b.dir)
+          assert.ok(Math.abs(a.s-b.s)>=halfSize[a.kind][1]+halfSize[b.kind][1])
+      }
+    }
+    assert.ok(queue.every(a=>a.speed===0),mode)
+    assert.equal(d.crashes,0)
+    d.x=2
+    sim.step(2,idle)
+    assert.ok(queue[0].speed>1,'cleared lane should restart')
+    assert.equal(queue[3].speed,0)
+    sim.dispose()
+  }
+})
+
+test('a lane change is one continuous movement and cannot enter an occupied lane',async()=>{
+  for(const blocked of [true,false]){
+    const {sim,d,add}=await setup('mu7')
+    d.s=3120
+    const a=add('truck',3090,1,18)
+    const bus=blocked?add('bus',3090,1,18):null
+    if(bus)Object.assign(bus,{lane:6,x:6})
+    for(let i=0;i<180;i++){
+      const x=a.x,yaw=a.yaw
+      sim.step(1/60,idle)
+      assert.ok(Math.abs(a.yaw-yaw)<.011)
+      assert.ok(a.x>=x-.00001)
+      if(bus&&Math.abs(bus.s-a.s)<10)assert.ok(bus.x-a.x>=halfSize.bus[0]+halfSize.truck[0])
+    }
+    if(!blocked)assert.ok(a.x>5.9)
+    sim.dispose()
+  }
+})
+
+test('a turning bus and a merging truck cannot phase through one another',async()=>{
+  const {sim,d,add}=await setup('mu7')
+  d.s=3020
+  const a=add('truck',3040,1,15),b=add('bus',3041,1,15)
+  Object.assign(a,{lane:6,cooldown:5})
+  Object.assign(b,{x:6,lane:2,cooldown:5})
+  const truck=new RAPIER.Cuboid(...halfSize.truck),bus=new RAPIER.Cuboid(...halfSize.bus)
+  for(let i=0;i<180;i++){
+    sim.step(1/60,idle)
+    const contact=truck.contactShape({x:0,y:0},a.yaw,bus,{x:b.x-a.x,y:b.s-a.s},b.yaw,0)
+    assert.ok(!contact || contact.distance>=-.001)
+    if(Math.abs(a.s-b.s)<9.64)assert.ok(a.x<b.x)
+  }
+  sim.dispose()
+})
+
+test('the narrowing rail deflects the car gradually without a one-frame lane jump',async()=>{
+  for(const dir of [-1,1]){
+    const {sim,d}=await setup('mu7')
+    d.s=5225;d.x=7.4*dir;d.speed=32
+    for(let i=0;i<140;i++){
+      const x=d.x
+      sim.step(1/60,gas)
+      assert.ok(Math.abs(x-d.x)<.19,`jump at ${d.s}: ${x} -> ${d.x}`)
+    }
+    assert.ok(d.s>5270 && Math.abs(d.x)<4.4)
+    assert.equal(d.crashes,1)
+    sim.dispose()
+  }
+})
+
+test('30 indicated km/h advances through the world at the old 45 km/h rate',async()=>{
+  const {sim,d}=await setup('mu7')
+  d.speed=30/3.6
+  sim.step(1/60,idle)
+  assert.equal(Math.round(d.speed*3.6),30)
+  assert.equal(Math.round((d.s-750)*60*3.6),45)
+  sim.dispose()
+})
+
+test('an airborne pedestrian or rider is hit once, clears the car and leaves the scene',async()=>{
+  for(const kind of ['person','bike'] as const){
+    const {sim,d,add}=await setup('mu7')
+    d.s=3020
+    const n=add(kind,d.s+6,1,1)
+    Object.assign(n,{cross:true,yaw:-Math.PI/2})
+    d.speed=21
+    sim.step(.25,idle)
+    assert.ok(n.flight && n.flight.time>0 && n.s>3026)
+    sim.step(2,idle)
+    assert.equal(d.crashes,1)
+    assert.equal(d.stars,kind==='person'?1:.5)
+    assert.ok(!d.npcs.includes(n))
     sim.dispose()
   }
 })
@@ -82,25 +205,25 @@ test('high relative speed and long frames do not let a truck tunnel through a mo
   sim.step(.25,gas)
   assert.equal(d.crashes,1)
   assert.ok(truck.s-d.s>7.17)
-  assert.ok(d.hp<=72)
+  assert.equal(d.hp,85)
   sim.dispose()
 })
 
-test('a truck collision with fire applies impact only once, then burns at 2.5 HP/s',async()=>{
+test('a truck collision with fire applies impact only once, then burns at 1.25 HP/s',async()=>{
   const sim=await start(cars[5],()=>.01)
   const d=sim.state,a=d.npcs[0] as Actor
   d.npcs.splice(1)
   Object.assign(a,{kind:'heavy',x:2,lane:2,s:12,speed:23,vs:-23,cruise:23,dir:-1,yaw:Math.PI})
   for(let i=0;i<60&&!d.task;i++)sim.step(1/60,idle)
   assert.equal(d.task,'fire')
-  assert.ok(Math.abs(d.hp-(100-17.5-12.5*23/45))<.001)
+  assert.ok(Math.abs(d.hp-(100-(17.5+12.5*23/45)/2))<.001)
   const hp=d.hp
   sim.step(2,idle)
   assert.equal(d.crashes,1)
-  assert.ok(Math.abs(d.hp-hp+5)<.001)
+  assert.ok(Math.abs(d.hp-hp+2.5)<.001)
   sim.solve()
   sim.step(1,idle)
-  assert.ok(Math.abs(d.hp-hp+5)<.001)
+  assert.ok(Math.abs(d.hp-hp+2.5)<.001)
   sim.dispose()
 })
 

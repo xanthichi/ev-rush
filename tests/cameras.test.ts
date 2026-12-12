@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {cars} from '../src/cars'
 import {shapes} from '../src/models/shapes'
 import {start} from '../src/sim/index'
-import {light,segment,stopLine,track} from '../src/track'
+import {light,motionScale,segment,stopLine,track} from '../src/track'
 
 const coast={gas:false,brake:false,steer:0}
 function phaseTime(s:number,phase:number){
@@ -24,7 +24,7 @@ test('entering on green stays legal when the signal turns red before the cabin c
     assert.equal(light(s,d.elapsed),'green')
     while(d.s<s-stopLine+.04){
       d.npcs.length=0
-      d.speed=.65
+      d.speed=.65/motionScale
       sim.step(.01,coast)
       assert.ok(d.elapsed<phaseTime(s,23.8)+6,'vehicle failed to clear line')
     }

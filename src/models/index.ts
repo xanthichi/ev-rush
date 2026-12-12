@@ -88,7 +88,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
     +(mu?.045:tm?.027:0)*smooth(.84,.963,s)
   const width=(s:number)=>W*(form.waist+form.frontHip*bell(s+(axle-axleOffset)/L,.253)+form.rearHip*bell(s-(axle+axleOffset)/L,.279)
     -(s<0?form.noseInset:form.tailInset)*s**12)
-  const bow=(x:number,s:number)=>(s<0?(tall?.217:.296):(tall?.175:.224))*(x*x*.47+x**6*.53)*s**5
+  const bow=(x:number,s:number)=>(s<0?(tall?.217:.296):(tall?.175:.224))*(x*x*.47+x**6*.53)*s**3
   const ventDepth=(s:number,x:number)=>{
     const p=(s+.884)/.29
     if(p<=0||p>=1)return 0
@@ -105,9 +105,9 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
   }
   const sillWidth=tall?.946:.921
   for(const [a,b] of [[-1,start],[end,1]]){
-    bw.grid(a===-1&&(lux||suv)?upper:paint,80,Math.max(9,Math.ceil((b-a)*63)),(u,v)=>deck(lin(a,b,v),2*u-1))
+    bw.panel(a===-1&&(lux||suv)?upper:paint,80,Math.max(9,Math.ceil((b-a)*63)),(u,v)=>deck(lin(a,b,v),2*u-1))
   }
-  for(const k of sides)bw.grid(paint,9,96,(u,v)=>deck(lin(start,end,v),k*lin(sillWidth,1,u)))
+  for(const k of sides)bw.panel(paint,9,96,(u,v)=>deck(lin(start,end,v),k*lin(sillWidth,1,u)))
   // The floor is below the window openings so the seats have real parallax.
   bw.grid(rubber,12,12,(u,v)=>{
     const s=lin(start,end,v)
@@ -118,6 +118,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
     return [x*(1-.02*v),lin(y,belt-.212,v),z-.042*v*s]
   })
   cabin(bw,id,H,belt,start*L,end*L)
+  const sideRoll=(t:number)=>.028*Math.sin(Math.PI*t)-.058*t**5
   const rocker=(s:number,t:number,k:number,d=0):P=>{
     const [x,y,z]=deck(s,k)
     const line=lin(y,ride,t)
@@ -127,7 +128,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
     const sculpt=form.undercut*bell(t-(sui?.63:.705)+s*slope,sui?.12:.176)
     const archDist=Math.hypot(Math.abs(z-axleOffset)-axle,Math.max(0,line-r))-arch
     const ridge=form.archLip*bell(archDist-.021,.043)
-    const curve=.028*Math.sin(Math.PI*t)-.058*t**5+(waist-sculpt)*hump((s+.59)/1.18)+ridge
+    const curve=sideRoll(t)+((waist-sculpt)*hump((s+.59)/1.18)+ridge)*smooth(0,.07,t)*smooth(1,.95,Math.abs(s))
     return [x+k*(curve+d),line,z]
   }
   const sideAt=(s:number,y:number,k:number,d=0)=>rocker(s,(deck(s,k)[1]-y)/(deck(s,k)[1]-ride),k,d)
@@ -150,7 +151,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
       [-1,frontEdge],[frontDoor,rearDoor],[rearEdge,1],
     ]
     for (const [a,b] of sections) {
-      bw.grid(paint,a===frontDoor?46:20,30,(u,v)=>rocker(lin(a,b,u),v,k))
+      bw.panel(paint,a===frontDoor?46:20,30,(u,v)=>rocker(lin(a,b,u),v,k))
       bw.grid(black,13,2,(u,v)=>sideAt(lin(a,b,u),ride+.05*v,k,.011))
     }
     for(const direction of sides){
@@ -351,14 +352,16 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
     const recess=(k>0?.05:.009)*bell(t-(k>0?(suv?.497:mega?.332:mu?.744:.535):.47),.168)*(1-smooth(.255,.56,Math.abs(x)))
     const lip=(k>0?.037:.018)*bell(t-.756,.091)
     const flare=k<0&&!tall?.022*bell(Math.abs(x)-.728,.165)*bell(t-.411,.24):0
-    const kick=(1-x**4)*(.069*Math.sin(Math.PI*t)+.044*ease(t*7)+lip-recess+flare)
-    return [xx+x*(.036*Math.sin(Math.PI*t)-.064*t**5),lin(y,ride,t),z+k*(kick+d)]
+    const kick=(1-x**4)*(.069*Math.sin(Math.PI*t)+.044*ease(t*7)+(lip-recess+flare)*smooth(0,.12,t))
+    // Offset the lenses along the wrap of the bumper, not straight ahead.
+    const wrap=x**3*.83
+    return [xx+x*sideRoll(t)+d*wrap,lin(y,ride,t),z+k*(kick+d*Math.sqrt(1-wrap*wrap))]
   }
   const head=(x:number,t:number,d=.012)=>cap(-1,x,t,d)
   const back=(x:number,t:number,d=.012)=>cap(1,x,t,d)
   const tag=registration(plate)
   for(const k of sides){
-    bw.grid(paint,66,30,(u,v)=>cap(k,u*2-1,v))
+    bw.panel(paint,80,30,(u,v)=>cap(k,u*2-1,v))
     bw.grid(black,46,4,(u,v)=>cap(k,u*2-1,.903+.095*v,.011))
     bw.trim(black,path(32,t=>cap(k,t*2-1,.987,.037)),.018)
     const y=k===-1?(lux?.424:mu?.485:tall?.522:.392):suv?.667:tm?.54:mega?.828:lux?.574:mu?.357:.49
@@ -432,15 +435,19 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
     if(mu||tm){
       const pod=(u:number,v:number,d:number):P=>{
         const q=v*2-1
-        const span=tm?.008+.036*hump(u**1.46)**.56:.006+.079*hump(u**1.52)**.52
-        const s=-.995+(tm?.096:.077)*u+span*(1-q)*.815
-        const x=lin(tm?.497:.43,tm?.926:.94,u)+q*.014
-        return deck(s,k*x,d)
+        const span=tm?.005+.042*hump(u**1.3)**.68:.006+.074*hump(u**1.28)**.62
+        const s=-.992+(tm?.087:.072)*u+span*(1-q)*.9
+        const x=lin(tm?.497:.43,tm?.949:.955,u)+q*.009
+        const [px,py,pz]=deck(s,k*x)
+        return [px+k*d*x**4*.54,py+d*.82,pz-d*(1-u)*.52]
       }
       bw.grid(black,32,9,(u,v)=>pod(u,v,.01))
       bw.grid(optic,28,8,(u,v)=>pod(.036+u*.928,.057+v*.886,.014))
-      for(const side of [0,1])bw.trim(rubber,path(28,t=>pod(t,side,.012)),.005)
-      bw.trim(front,path(22,t=>pod(.045+t*.9,mu?.55:.095,.025)),mu?.009:.008)
+      for(const side of [0,1]){
+        bw.trim(rubber,path(28,t=>pod(t,side,.012)),.005)
+        bw.grid(black,32,2,(u,v)=>pod(u,side,.012*v))
+      }
+      bw.trim(front,path(32,t=>pod(.045+t*.91,mu?.64-.14*hump(t):.13,.023)),mu?.012:.009)
       if(mu) {
         bw.trim(satin,path(19,t=>pod(.055+t*.821,.836,.021)),.004)
         for(let i=0;i<7;i++)bw.trim(satin,path(5,t=>pod(.51+i*.055,.144+.185*t,.023)),.0025)
@@ -468,7 +475,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
       bw.trim(chrome,path(9,t=>head(k*(.682-.026*t),.612+.191*t,.027)),.014)
       bw.trim(chrome,path(13,t=>head(k*(.66+.296*t),.81,.034)),.012)
     } else if(suv) {
-      const eye=(u:number,v:number,d:number)=>head(k*(.429+.555*u),.167+(v-.5)*(.035+.218*smooth(0,.6,u))-.058*u,d)
+      const eye=(u:number,v:number,d:number)=>head(k*(.429+.571*u),.167+(v-.5)*(.035+.192*smooth(0,.62,u))-.035*u,d)
       bw.grid(black,32,14,(u,v)=>eye(u,v,.018))
       bw.trim(chrome,path(28,u=>eye(u,.02,.024)),.006)
       bw.trim(satin,path(28,u=>eye(u,.98,.024)),.005)
@@ -481,7 +488,14 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
       for(let i=0;i<18;i++)for(let j=0;j<3;j++){
         bw.grid(satin,1,1,(u,v)=>eye(.17+.044*i+.029*u,.625+.109*j+.067*v,.025))
       }
-      bw.trim(front,path(32,t=>eye(t,.51,.044)),.013)
+      bw.trim(front,path(32,t=>eye(t,.51,.033)),.013)
+      const sweep=(u:number,v:number,d:number):P=>{
+        const [x,y,z]=eye(1,v,d)
+        const side=sideAt(-1+.087*u,y+.061*u,k,d)
+        return [lin(x,side[0],ease(u*6)),lin(y,side[1],u),lin(z,side[2],ease(u*6))]
+      }
+      bw.grid(black,16,6,(u,v)=>sweep(u,.51+(v-.5)*(1-u),.018))
+      bw.trim(front,path(16,t=>sweep(t,.51,.033)),.011)
       bw.trim(chrome,path(19,t=>head(k*(.976-.061*t),.206+.33*t,.014)),.005)
     } else {
       const h=mega?.327:.145
@@ -558,7 +572,7 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
   if (mega||suv||sui) {
     const line=mega?.032:suv?.167:.189,span=suv?.43:sui?.473:.934
     bw.trim(black,path(34,t=>head((2*t-1)*span,line,.024)),.032)
-    bw.trim(mega||suv?front:chrome,path(34,t=>head((2*t-1)*span,line,.045)),sui?.009:suv?.013:.017)
+    bw.trim(mega||suv?front:chrome,path(34,t=>head((2*t-1)*span,line,suv?.033:.045)),sui?.009:suv?.013:.017)
   }
   const emblem=decal(160,160,c=>{
     c.scale(1.6,1.6)
@@ -614,10 +628,10 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
         const s=1-t*run
         const [x,base,z]=ribbon(k,v,d)
         const y=lin(base,back(k,tailHeight)[1]+(sui?.085:suv?.046:mu?.055:.024),t**1.23)
-        const [xx,,zz]=sideAt(s,y,k,d*smooth(0,.16,t))
-        return [lin(x,xx,smooth(0,.105,t)),y,lin(z,zz,smooth(0,.105,t))]
+        const [xx,,zz]=sideAt(s,y,k,d)
+        return [lin(x,xx,ease(t*9)),y,lin(z,zz,ease(t*9))]
       }
-      bw.grid(lens,24,5,(u,v)=>strip(u,v,.013))
+      bw.grid(lens,24,5,(u,v)=>strip(u,v,.016))
       bw.trim(stop,path(23,t=>strip(t,.292,.021)),mega?.009:.011)
       if(mu||sui||suv)bw.trim(stop,path(23,t=>strip(t,.695,.022)),.006)
     }
@@ -631,9 +645,14 @@ export function createCar(id:string,color:string,plate:string,detailed=true){
       bw.trim(stop,path(24,t=>corner(t,.16,.036)),.013)
       bw.trim(stop,path(17,t=>corner(.365+.588*t,.88-.048*hump(t),.03)),.012)
       bw.trim(stop,path(12,t=>corner(.951+.016*hump(t),.17+.73*t,.033)),.013)
-      bw.grid(lens,21,5,(u,v)=>rocker(1-u*.115,.085+.204*v*(1-u*.89)-u*.039,k,.01))
-      bw.trim(stop,[corner(1,.16,.036),rocker(1,.114,k,.019),rocker(.972,.1,k,.019)],.013)
-      bw.trim(stop,path(16,t=>rocker(.972-t*.082,.101-.051*t,k,.018)),.011)
+      const wing=(u:number,v:number,d:number):P=>{
+        const p=corner(1,v,d),q=rocker(1-u*.115,.085+.208*v*(1-u*.89)-u*.039,k,d*.7)
+        const f=ease(u*7)
+        return [lin(p[0],q[0],f),lin(p[1],q[1],f),lin(p[2],q[2],f)]
+      }
+      bw.grid(black,24,6,(u,v)=>wing(u,v,.014))
+      bw.grid(lens,24,4,(u,v)=>wing(u,.06+v*.265,.025))
+      bw.trim(stop,path(24,t=>wing(t,.16,.036)),.012)
     } else if(lux) {
       const pillar=(u:number,v:number,d=.012)=>back(k*(.804+u*.185-.03*v),.157+.492*v,d)
       bw.grid(black,10,16,(u,v)=>pillar(u,v))

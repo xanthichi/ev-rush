@@ -32,7 +32,7 @@ async function check(mobile){
     const buf=await page.screenshot({path:output+mode+'-'+name+'.png'})
     const png=PNG.sync.read(buf),colors=new Set()
     for(let i=0;i<png.data.length;i+=160)colors.add(png.data.readUInt32BE(i))
-    assert.ok(colors.size>75,`${name} has ${colors.size} colors`)
+    assert.ok(colors.size>(name==='sleep'?8:75),`${name} has ${colors.size} colors`)
     return png.data
   }
   async function choose(id){
@@ -69,7 +69,17 @@ async function check(mobile){
   assert.equal(await get('speed').innerText(),'0')
   await page.keyboard.up('w')
   const still=await shot('parked')
-  await drag('shifter',0,mobile?25:45)
+  assert.deepEqual(await page.locator('#gears span').allTextContents(),mobile?['D','P','R']:['R','P','D'])
+  if(mobile){
+    await drag('shifter',0,25)
+    await page.waitForFunction(()=>document.querySelector('#gears .active')?.textContent==='R')
+    await page.waitForSelector('#stage.rear-view')
+    await shot('reverse')
+    await drag('shifter',0,-25)
+    await page.waitForFunction(()=>document.querySelector('#gears .active')?.textContent==='P')
+    assert.equal(await page.locator('#stage.rear-view').count(),0)
+  }
+  await drag('shifter',0,mobile?-25:45)
   await page.waitForFunction(()=>document.querySelector('#gears .active')?.textContent==='D')
   if(mobile){
     const pedal=await get('gas').boundingBox()
@@ -124,7 +134,12 @@ async function check(mobile){
     const inject=patch=>page.evaluate(patch=>Object.assign(window.testDrive.state,patch)&&true,patch)
     const leave=async()=>{await click('pause');await click('home')}
     await choose('m10');await drag('shifter',0,45);await click('ads')
-    await page.waitForSelector('#sleep.closed');await shot('sleep')
+    await page.waitForSelector('#sleep.closed')
+    await page.waitForTimeout(205);await shot('closing')
+    await page.waitForTimeout(1650)
+    const sleep=await shot('sleep')
+    assert.equal(sleep.readUInt32BE(0),255,'eyelids did not close')
+    assert.equal(await page.locator('.snore i:visible').count(),3)
     await click('eye');await click('ads')
     await inject({task:'tire',lostWheel:true,speed:0})
     await get('catch').click({force:true})
@@ -143,6 +158,23 @@ async function check(mobile){
       await page.mouse.down();await f.waitFor({state:'hidden'});await page.mouse.up()
     }
     await page.waitForSelector('.flame',{state:'detached'})
+    await leave()
+    await choose('sui')
+    await inject({s:60,x:6.9})
+    await click('declineRide')
+    await get('rideOffer').waitFor({state:'hidden'})
+    await inject({s:1070,x:6.9})
+    await get('rideOffer').waitFor()
+    assert.match(await get('rideOffer').innerText(),/高速大单/)
+    await shot('long-ride')
+    await click('acceptRide')
+    await get('keypad').waitFor()
+    await page.keyboard.type(await page.evaluate(()=>window.testDrive.state.tail))
+    await get('keypad').waitFor({state:'detached'})
+    const drop=await page.evaluate(()=>window.testDrive.state.stop)
+    assert.ok(drop>5270)
+    await inject({s:drop,x:2.9})
+    await page.waitForFunction(()=>window.testDrive.state.stats['主动接单']===1)
     await leave()
     await choose('sui')
     const task=await page.evaluate(()=>{
@@ -164,6 +196,21 @@ async function check(mobile){
     await page.waitForSelector('#keypad',{state:'detached'})
     await leave()
     await choose('v800')
+    await page.evaluate(()=>{
+      const sim=window.testDrive,d=sim.state
+      const base=d.npcs[0]
+      d.npcs.length=0
+      Object.assign(d,{s:5480,x:0,gear:'P',speed:0})
+      for(const dir of [1,-1])for(let j=0;j<2;j++){
+        d.npcs.push({...base,id:4000+d.npcs.length,kind:j?'bus':'truck',s:d.s-dir*(24+j*16),
+          x:dir*2,lane:dir*2,dir,speed:13,vs:13*dir,yaw:dir===1?0:Math.PI,cross:false,cruise:1})
+      }
+      sim.step(6,{gas:false,brake:false,steer:0})
+    })
+    await page.waitForTimeout(600)
+    await shot('queue')
+    assert.ok(await page.evaluate(()=>window.testDrive.state.npcs.slice(0,4).every(n=>n.dir*n.x>1.5&&n.speed===0)))
+    await page.evaluate(()=>{window.testDrive.state.npcs.length=0})
     await inject({broken:true,gear:'D',s:6700,speed:13})
     await page.waitForSelector('.broken');await shot('broken')
     await inject({s:6799,speed:8,elapsed:451,hp:20,stars:4})
@@ -204,7 +251,7 @@ async function check(mobile){
       if(d.task==='fire')sim.solve()
       return firstHP
     })
-    assert.ok(impact>=69&&impact<=82.5,`truck impact hp ${impact}`)
+    assert.ok(impact>=84.5&&impact<=91.25,`truck impact hp ${impact}`)
     await shot('truck-contact')
     await page.waitForFunction(()=>window.testDrive.state.npcs.some(a=>a.id===3000&&a.s<742))
     const truck=await page.evaluate(()=>{
@@ -212,7 +259,7 @@ async function check(mobile){
       return [d.crashes,d.hp,d.s]
     })
     assert.equal(truck[0],1);assert.equal(truck[1],impact)
-    assert.equal(truck[2],750)
+    assert.ok(truck[2]<748&&truck[2]>741,`truck recoil ${truck[2]}`)
     await page.evaluate(()=>{
       const d=window.testDrive.state
       d.npcs.length=0
@@ -224,6 +271,23 @@ async function check(mobile){
     await shot('stride')
     await page.waitForFunction(()=>window.testDrive.state.npcs[0].x>.35)
     await shot('next-stride')
+    await page.evaluate(()=>{
+      const sim=window.testDrive,d=sim.state
+      d.npcs.length=0
+      sim.shift('D')
+      Object.assign(d,{s:3100,x:2,speed:21})
+      d.npcs.push({id:3002,kind:'bike',x:2,s:3106,dir:1,cross:true,yaw:-Math.PI/2,
+        speed:1.6,vs:0,vx:1.6,hit:false})
+    })
+    await page.waitForFunction(()=>window.testDrive.state.npcs[0]?.flight?.time>.14)
+    await shot('airborne')
+    await page.evaluate(()=>{
+      const d=window.testDrive.state
+      d.npcs.length=0
+      Object.assign(d,{s:5220,x:6,speed:10})
+    })
+    await page.waitForFunction(()=>window.testDrive.state.s>5231)
+    await shot('merge')
     await inject({hp:0});await page.waitForSelector('#points')
     await shot('failed');await click('again');await page.waitForSelector('#count')
   }

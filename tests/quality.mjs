@@ -64,7 +64,7 @@ try{
   const gear=await page.locator('#shifter').boundingBox()
   const point={id:1,x:gear.x+gear.width/2,y:gear.y+gear.height/2}
   await touch('touchStart',point)
-  await touch('touchMove',{...point,y:point.y+30})
+  await touch('touchMove',{...point,y:point.y-30})
   await touch('touchEnd')
   await page.waitForFunction(()=>document.querySelector('#gears .active')?.textContent==='D')
   const pedal=await page.locator('#gas').boundingBox(),rim=await page.locator('#wheel').boundingBox()

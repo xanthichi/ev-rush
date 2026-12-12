@@ -48,6 +48,46 @@ export function fitBody(group:Group,length:number,width:number,height:number,fro
 export class Bodywork {
   constructor(readonly detailed=false){}
   private parts = new Map<Material,BufferGeometry[]>()
+  private edges = new Map<string,{normal:BufferAttribute;index:number}[]>()
+
+  // Only painted body panels share their boundary normals. Lamps, shut
+  // lines and trim retain their own hard edges, even at identical positions.
+  panel(mat:Material,w:number,h:number,surface:Surface){
+    const {mesh,cols,rows}=this.grid(mat,w,h,surface)
+    const p=mesh.getAttribute('position'),normal=mesh.getAttribute('normal') as BufferAttribute
+    const add=(index:number)=>{
+      const key=[p.getX(index),p.getY(index),p.getZ(index)].map(x=>Math.round(x*1e5)).join(',')
+      let samples=this.edges.get(key)
+      if(!samples)this.edges.set(key,samples=[])
+      samples.push({normal,index})
+    }
+    for(let x=0;x<=cols;x++){
+      add(x)
+      add(rows*(cols+1)+x)
+    }
+    for(let y=1;y<rows;y++){
+      add(y*(cols+1))
+      add(y*(cols+1)+cols)
+    }
+  }
+
+  private smoothEdges(){
+    const sum=new Vector3(),v=new Vector3()
+    for(const samples of this.edges.values()){
+      if(samples.length<2)continue
+      sum.set(0,0,0)
+      for(const {normal,index} of samples){
+        v.fromBufferAttribute(normal,index)
+        sum.addScaledVector(v,sum.dot(v)<0?-1:1)
+      }
+      sum.normalize()
+      for(const {normal,index} of samples){
+        const sign=v.fromBufferAttribute(normal,index).dot(sum)<0?-1:1
+        normal.setXYZ(index,sign*sum.x,sign*sum.y,sign*sum.z)
+      }
+    }
+    this.edges.clear()
+  }
 
   geometry(mat: Material, mesh: BufferGeometry) {
     if(!mesh.index){
@@ -91,6 +131,7 @@ export class Bodywork {
     mesh.setIndex(new BufferAttribute(indices,1))
     mesh.computeVertexNormals()
     this.geometry(mat, mesh)
+    return {mesh,cols:w,rows:h}
   }
 
   box(mat: Material, size: P, pos: P, rot?: P) {
@@ -111,6 +152,7 @@ export class Bodywork {
   }
 
   finish() {
+    this.smoothEdges()
     const group = new Group()
     for (const [mat, parts] of this.parts) {
       const g=mergeGeometries(parts)

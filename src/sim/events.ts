@@ -1,6 +1,10 @@
 import type { Controls, Drive, Task } from '../contracts'
-import { track } from '../track'
+import { motionScale, track } from '../track'
 import { approach, edge, type Actor, type Traffic } from './traffic'
+
+export function damage(d:Drive,amount:number){
+  d.hp-=amount*.5
+}
 
 export interface EventContext {
   d:Drive
@@ -12,6 +16,7 @@ export interface CarEvents {
   assist?:boolean
   onBrake?:()=>boolean
   onSolve?:(task:Task)=>void
+  answerRide?:(accept:boolean)=>void
   onGrass?:()=>void
   update?:(dt:number, input:Controls)=>void
   takeover?:(dt:number)=>boolean
@@ -24,9 +29,9 @@ function mu7({d,rand}:EventContext):CarEvents {
   return {
     update(dt,input) {
       slipTime = Math.max(0,slipTime-dt)
-      if (d.elapsed < next) return
+      if (d.elapsed+1e-8 < next) return
       next = d.elapsed+20
-      if (Math.abs(d.speed)<1 || rand() >= (input.gas ? .3 : .1)) return
+      if (Math.abs(d.speed)<1 || rand() >= (input.gas ? .5 : .2)) return
       d.stats['失控次数']++
       mode = Math.floor(rand()*3)
       slipTime = [1.1,2.7,2][mode]
@@ -54,7 +59,7 @@ function m10({d,rand,interrupt}:EventContext):CarEvents {
       if (d.s>=wheelAt[0] && d.speed>1 && !d.lostWheel) {
         wheelAt.shift()
         d.lostWheel = true
-        d.hp -= 7.5
+        damage(d,7.5)
         d.blind = d.ads = false
         d.cues.push('wheel')
       }
@@ -81,7 +86,7 @@ function v800({d,rand}:EventContext):CarEvents {
     assist:true,
     onBrake() {
       if (!d.broken && rand()<.05) {
-        d.hp -= 5
+        damage(d,5)
         d.broken = true
         d.stats['刹车踏板断裂']++
         d.cues.push('snap')
@@ -127,11 +132,13 @@ const chats = [
 ]
 
 function sui({d,traffic,rand,interrupt}:EventContext):CarEvents {
-  d.stats = {'完成订单':0, '累计乘客':0}
+  d.stats = {'完成订单':0, '累计乘客':0, '主动接单':0, '高速大单':0}
   const roll = rand()
   const orders = roll<.3 ? 2 : roll<.8 ? 3 : 4
-  // Divide the route into order windows, leaving enough room for a drop-off.
-  const slots = Array.from({length:orders},(_,i)=> Math.floor((i+.2+.5*rand())*15/orders))
+  // Reserve spaced pickup windows on both sides of the expressway.
+  const slots = [1+Math.floor(rand()*3),5+Math.floor(rand()*3)]
+  if(orders>=3)slots.push(9+Math.floor(rand()*2))
+  if(orders===4)slots.push(12+Math.floor(rand()*2))
   const urban = track.segments.filter(section=>section.limit>=30 && section.limit<=60)
   const stops = urban.flatMap(section=>{
     const next = track.segments[track.segments.indexOf(section)+1]?.s ?? track.length
@@ -141,29 +148,61 @@ function sui({d,traffic,rand,interrupt}:EventContext):CarEvents {
     }
     return candidates
   })
-  const passengers = Array.from({length:15},(_,i)=>{
-    const s = stops[Math.floor(i*stops.length/15)] ?? (i+1)*track.length/17
-    const next = track.segments.find(section=>section.s>s)?.s ?? track.length
-    let drop = Math.min(next-20, s+125+Math.floor(rand()*42))
-    if (track.crossings.some(c=>Math.abs(c-drop)<22)) drop -= 46
-    return {s,order:slots.includes(i),drop, actor:null as Actor|null}
+  const pickups=Array.from({length:15},(_,i)=>stops[Math.floor(i*stops.length/15)]??(i+1)*track.length/17)
+  const freeway=track.segments.find(t=>t.limit>=80)
+  const exit=freeway&&track.segments.find(t=>t.s>freeway.s&&t.limit<80)
+  const passengers = pickups.map((s,i)=>{
+    const express=!!(freeway&&exit&&s<freeway.s&&s>=freeway.s-500)
+    const next=slots.find(slot=>slot>i && (!express||pickups[slot]>exit!.s))
+    const end=next===undefined?track.length-60:pickups[next]-100
+    const candidates=stops.filter(at=>at>=s+180 && at<=end &&
+      (express ? at>=exit!.s && at<exit!.s+460 : at<=s+680 && (!freeway||s>freeway.s||at<freeway.s)))
+    const long=candidates.filter(at=>at>=s+340)
+    const choices=long.length?long:candidates
+    const drop=choices[Math.floor(rand()*choices.length)]??Math.min(track.length-60,s+210)
+    return {s,order:slots.includes(i),drop,express,actor:null as Actor|null,served:false,declined:false}
   })
   let selected:typeof passengers[number]|null = null
-  let chat = 0, boarding = 0
+  let chat = 0, boarding = 0, manual=false
+  const beside=(s:number)=>Math.abs(d.s-s)<=8 && d.x>=edge(s)-3 && d.speed===0
+  function take(p:typeof passengers[number],voluntary:boolean){
+    selected=p
+    if(voluntary&&!p.order){
+      const replacement=passengers.find(other=>other.order && !other.served && other.s>=p.s)
+      if(replacement)replacement.order=false
+    }
+    p.served=true
+    p.order=false
+    d.offer=null
+    boarding=0
+    manual=voluntary
+  }
   return {
+    answerRide(accept){
+      const p=passengers.find(p=>p.s===d.offer?.pickup)
+      if(!p || selected || p.served || !beside(p.s))return
+      d.offer=null
+      if(accept)take(p,true)
+      else p.declined=true
+    },
     update(dt) {
+      if(d.offer && !beside(d.offer.pickup))d.offer=null
       for (const p of passengers) {
+        if(p.served)continue
         if (!p.actor && d.s>p.s-185) p.actor = traffic.passenger(p.s)
-        if (!selected && p.order && d.s>p.s-68 && d.speed>0) {
-          selected = p
-          p.order = false
-          boarding = 0
-        }
+        if(!p.actor || selected)continue
+        if(Math.abs(d.s-p.s)>12)p.declined=false
+        if(p.declined)continue
+        if(beside(p.s)){
+          d.offer??={pickup:p.s,drop:p.drop,express:p.express}
+        }else if(p.order && d.s>p.s-68 && d.s<p.s && d.speed>0 && d.stats['完成订单']<orders)take(p,false)
       }
       if (d.stop===null) return
       const delta = d.stop-d.s
       if (Math.abs(delta)<=7 && Math.abs(d.x-(edge(d.stop)-1.1))<=1.5 && d.speed===0) {
         d.stats['完成订单']++
+        if(selected?.express)d.stats['高速大单']++
+        if(manual)d.stats['主动接单']++
         const rider = traffic.passenger(d.s)
         rider.x = d.x+1.25
         rider.kind = 'person'
@@ -183,14 +222,17 @@ function sui({d,traffic,rand,interrupt}:EventContext):CarEvents {
     takeover(dt) {
       if (!selected || d.stop!==null) return false
       const remaining = selected.s-d.s
-      d.gear='D'
       d.braking = true
-      d.x=approach(d.x,edge(selected.s)-1.1,6*dt)
-      d.speed = remaining>.08 ? Math.min(remaining/dt,Math.sqrt(remaining*16),d.speed+5*dt) : 0
+      if(!manual){
+        d.gear='D'
+        d.x=approach(d.x,edge(selected.s)-1.1,6*dt)
+        d.speed = remaining>.08 ? Math.min(remaining/(dt*motionScale),Math.sqrt(remaining*16/motionScale),d.speed+5*dt) : 0
+      }else d.speed=0
       if (!d.speed && selected.actor) {
         boarding += dt
+        selected.actor.s=approach(selected.actor.s,d.s,dt*5)
         selected.actor.x=approach(selected.actor.x,d.x+1,dt*1.6)
-        if (boarding>=.75) {
+        if (boarding>=.75 && Math.abs(selected.actor.s-d.s)<.2 && selected.actor.x<=d.x+1.1) {
           const riderIndex = traffic.actors.indexOf(selected.actor)
           if (riderIndex>=0) traffic.actors.splice(riderIndex,1)
           d.tail=String(Math.floor(rand()*10000)).padStart(4,'0')
@@ -205,7 +247,7 @@ function sui({d,traffic,rand,interrupt}:EventContext):CarEvents {
       if (task!=='code' || !selected) return
       d.stats['累计乘客']++
       d.stop = selected.drop
-      d.bubble=chats[Math.floor(rand()*chats.length)]
+      d.bubble=selected.express?'师傅，走高速，到老城区。':chats[Math.floor(rand()*chats.length)]
       chat=5
     },
   }
@@ -213,11 +255,12 @@ function sui({d,traffic,rand,interrupt}:EventContext):CarEvents {
 
 function mega({d,traffic,rand}:EventContext):CarEvents {
   d.stats = {'遭遇重卡':0, '躲避重卡':0}
-  let wait = 3+rand()*5
+  const interval=()=>(3+rand()*5)/.3
+  let wait = interval()
   return {
     update(dt) {
       if (d.speed>1 && (wait-=dt)<=0) {
-        wait = 3+rand()*5
+        wait = interval()
         traffic.trucks()
       }
     },

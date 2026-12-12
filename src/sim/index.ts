@@ -1,8 +1,8 @@
 import RAPIER from '@dimforge/rapier2d-compat'
 import type { Car, Controls, Drive, Gear, Offence, Simulation, Task } from '../contracts'
-import { indicatedSpeed, light, segment, stopLine, track } from '../track'
+import { indicatedSpeed, light, motionScale, segment, stopLine, track } from '../track'
 import { shapes } from '../models/shapes'
-import { events, type CarEvents } from './events'
+import { damage, events, type CarEvents } from './events'
 import { Traffic, approach, clamp, edge, halfSize, type Actor } from './traffic'
 
 let ready:Promise<void>|undefined
@@ -38,9 +38,9 @@ class Trip implements Simulation {
     this.halfWidth=model.width/2
     this.carShape=new RAPIER.Cuboid(this.halfWidth+.07,this.halfLength+.045)
     const d:Drive = this.state = {
-      car:{...car},s:0,x:2,speed:0,yaw:0,gear:'P',elapsed:0,
+      car:{...car},s:0,x:2,speed:0,yaw:0,recoil:0,sway:0,gear:'P',elapsed:0,
       distance:0,maxSpeed:0,hp:100,stars:0,violations:0,crashes:0,photo:null,
-      npcs:[],task:null,tail:'',stop:null,bubble:'',ads:false,blind:false,
+      npcs:[],task:null,tail:'',stop:null,bubble:'',offer:null,ads:false,blind:false,
       aeb:false,broken:false,lostWheel:false,braking:false,skidding:false,
       failed:false,finished:false,stats:{},cues:[],
     }
@@ -81,11 +81,18 @@ class Trip implements Simulation {
     this.peek = 3
   }
 
+  answerRide(accept:boolean){
+    const d=this.state
+    if(!d.task&&!d.failed&&!d.finished&&d.offer&&d.speed===0)this.events.answerRide?.(accept)
+  }
+
   rescue() {
     const d = this.state
     if (d.task || d.lostWheel || d.finished || d.failed) return
     d.ads = d.blind = d.aeb = false
     d.x = 2
+    d.offer=null
+    d.recoil=d.sway=0
     d.speed = d.yaw = this.sideways = 0
     d.elapsed += 15
     this.grass = false
@@ -98,6 +105,7 @@ class Trip implements Simulation {
   private interrupt(task:Task) {
     const d = this.state
     d.task = task
+    d.offer=null
     d.ads = d.blind = d.aeb = d.braking = d.skidding = false
     d.speed = this.sideways = 0
     if (task==='fire') {
@@ -143,15 +151,15 @@ class Trip implements Simulation {
     for (const s of track.highwayCameras) check(s,false)
   }
 
-  private crash(damage:number) {
+  private crash(amount:number) {
     const d = this.state
-    d.hp -= damage
+    damage(d,amount)
     d.crashes++
     d.cues.push('crash')
     if (this.rand()<.05 && d.hp>0) this.interrupt('fire')
   }
 
-  private bump(a:Actor) {
+  private bump(a:Actor,n:{x:number;y:number}) {
     const d = this.state
     if (a.hit) return
     a.hit = true
@@ -161,6 +169,17 @@ class Trip implements Simulation {
     const heavy = a.kind==='heavy' || a.kind==='truck'
     const graze = Math.abs(d.x-a.x)>1.45 || impact<5
     const force = clamp(impact/45,0,1)
+    if(a.kind==='person'||a.kind==='bike'){
+      const side=Math.sign(a.x-d.x||a.vx||1)
+      a.flight={time:0,duration:.72+.7*force,vx:side*(2.4+force*3),
+        vs:Math.sign(d.speed||1)*(3+force*15)}
+      d.speed*=.91
+    }else{
+      const impulse=clamp(impact*(heavy?.46:.22),.5,heavy?14:7)
+      d.recoil=-n.y*impulse
+      d.sway=-n.x*impulse*.7
+      a.shove=n.y*impulse*(heavy?.25:1.3)
+    }
     const damage = heavy ? 17.5+12.5*force : graze ? 1+1.5*force : 5+10*force
     if(graze)d.speed*=.74
     this.crash(damage)
@@ -175,7 +194,7 @@ class Trip implements Simulation {
     const origin={x:0,y:0}
     let collided=false
     for (const a of this.traffic.actors) {
-      if (a.kind==='passenger' || Math.abs(d.s-a.s)>11 || Math.abs(d.x-a.x)>8) continue
+      if (a.flight || a.kind==='passenger' || Math.abs(d.s-a.s)>11 || Math.abs(d.x-a.x)>8) continue
       let shape = this.shapes.get(a.kind)
       if (!shape) {
         shape = new RAPIER.Cuboid(...halfSize[a.kind])
@@ -200,8 +219,9 @@ class Trip implements Simulation {
       // The damage latch must not turn the other vehicle into a ghost.
       if (!protectedStop&&!d.task&&!a.hit) {
         if(guard)this.aeb(true)
-        else this.bump(a)
+        else this.bump(a,n)
       }
+      if(a.flight)continue
       const player=Math.max(0,n.x*(d.x-oldX)+n.y*(d.s-prev))
       const other=Math.max(0,n.x*(a.prevX-a.x)+n.y*(a.prevS-a.s))
       const share=player>0?player/(player+other):0
@@ -228,15 +248,21 @@ class Trip implements Simulation {
     // Do not let a merging vehicle push an ADS car into opposing traffic.
     const left=d.ads?Math.min(oldX,this.halfWidth+.12):-boundary
     d.x=clamp(d.x,left,boundary)
-    for(const a of this.traffic.actors){
-      if(a.kind==='passenger'||Math.abs(d.s-a.s)>11||Math.abs(d.x-a.x)>8)continue
-      const shape=this.shapes.get(a.kind)
-      if(!shape)continue
-      const c=this.carShape.contactShape(origin,d.yaw,shape,{x:a.x-d.x,y:a.s-d.s},a.yaw,0)
-      if(c&&c.distance<0){
-        a.x+=c.normal1.x*(.003-c.distance)
-        a.s+=c.normal1.y*(.003-c.distance)
+    for(let i=0;i<4;i++){
+      this.traffic.separate()
+      let moved=false
+      for(const a of this.traffic.actors){
+        if(a.flight||a.kind==='passenger'||Math.abs(d.s-a.s)>11||Math.abs(d.x-a.x)>8)continue
+        const shape=this.shapes.get(a.kind)
+        if(!shape)continue
+        const c=this.carShape.contactShape(origin,d.yaw,shape,{x:a.x-d.x,y:a.s-d.s},a.yaw,0)
+        if(c&&c.distance<0){
+          a.x+=c.normal1.x*(.003-c.distance)
+          a.s+=c.normal1.y*(.003-c.distance)
+          moved=true
+        }
       }
+      if(!moved)break
     }
   }
 
@@ -275,13 +301,13 @@ class Trip implements Simulation {
       if (ds<0 || ds>165 || a.hit) continue
       const [rx,rs] = halfSize[a.kind]
       const gap = ds-this.halfLength-.15-(a.cross ? rx : rs)
-      const t = clamp(gap/Math.max(v-a.vs*dir,1),0,1.2)
+      const t = clamp(gap/Math.max((v-a.vs*dir)*motionScale,1),0,1.2)
       const dx = d.x-a.x
       const width = 1.2+(a.cross ? rs : rx)
       if (Math.abs(dx)>width && Math.abs(dx+(this.sideways-a.vx)*t)>width) continue
       const leader = Math.max(0,a.vs*dir)
       const margin = Math.max(0,gap-2-leader*.42)
-      safeSpeed = Math.min(safeSpeed,Math.sqrt(leader*leader+21*margin))
+      safeSpeed = Math.min(safeSpeed,Math.sqrt(leader*leader+21*margin/motionScale))
     }
     const hard = edge(d.s)-.75
     if (Math.abs(d.x)>=hard && this.sideways*d.x>0) {
@@ -299,11 +325,11 @@ class Trip implements Simulation {
     let target = segment(d.s).limit/3.6
     for (const s of track.segments) {
       const ahead = s.s-d.s
-      if (ahead>0 && ahead<135) target = Math.min(target,Math.sqrt((s.limit/3.6)**2+9*ahead))
+      if (ahead>0 && ahead<135*motionScale) target = Math.min(target,Math.sqrt((s.limit/3.6)**2+9*ahead/motionScale))
     }
     for (const c of track.crossings) {
       const ahead = c-stopLine-this.halfLength-d.s
-      if (ahead>0 && ahead<80 && light(c,d.elapsed)!=='green') target=Math.min(target,Math.sqrt(10*Math.max(0,ahead-.55)))
+      if (ahead>0 && ahead<80 && light(c,d.elapsed)!=='green') target=Math.min(target,Math.sqrt(10*Math.max(0,ahead-.55)/motionScale))
     }
     return target
   }
@@ -354,7 +380,7 @@ class Trip implements Simulation {
     const drift = this.events.drift?.() ?? 0
     const creep=this.blocked&&input.gas&&!braking&&d.gear!=='P'?5:0
     const maxLateral = Math.min(1,Math.max(creep,Math.abs(d.speed))/9) * (.1*d.car.handling)/(1+speed*.004)
-    const desired = sign*maxLateral*clamp(steer,-1,1)+drift
+    const desired = maxLateral*clamp(steer,-1,1)+drift
     this.sideways += (desired-this.sideways)*(1-Math.exp(-9*grip*dt))
     if (Math.abs(d.speed)<.05) this.sideways = 0
     d.skidding = Boolean(drift) || (Math.abs(steer)>.78*grip && speed>23*grip)
@@ -367,7 +393,7 @@ class Trip implements Simulation {
     this.traffic.step(dt)
     if (d.task) {
       this.contacts(d.x,d.s,Infinity,true)
-      if (d.task==='fire') d.hp -= 2.5*dt
+      if (d.task==='fire') damage(d,2.5*dt)
       return
     }
     if (d.ads) {
@@ -390,27 +416,31 @@ class Trip implements Simulation {
       this.move(dt,input)
     }
     if (d.task) return
-    d.yaw = approach(d.yaw,this.blocked?0:-Math.atan2(this.sideways,Math.max(14,Math.abs(d.speed))),2*dt)
+    const heading=(d.gear==='R'?1:-1)*Math.atan2(this.sideways,Math.max(14,Math.abs(d.speed)*motionScale))
+    d.yaw = approach(d.yaw,this.blocked?0:heading,2*dt)
     d.maxSpeed = Math.max(d.maxSpeed,Math.abs(d.speed))
-    d.s = clamp(d.s+d.speed*dt,0,track.length)
+    d.s = clamp(d.s+(d.speed*motionScale+d.recoil)*dt,0,track.length)
     if (d.s===0 && d.speed<0) d.speed = 0
-    const limit = edge(d.s)
+    const limit = Math.min(edge(d.s-this.halfLength),edge(d.s+this.halfLength))
     const guard = this.events.assist && this.disabled<=0
     const highway=segment(d.s).limit>=80
     // The outside corner sweeps farther than the centerline during a turn.
     const extent=this.halfWidth*Math.abs(Math.cos(d.yaw))+this.halfLength*Math.abs(Math.sin(d.yaw))
     const margin=highway?1.2:track.crossings.some(c=>Math.abs(c-d.s)<16)?1.04:1.4
     const boundary = limit+margin-Math.max(extent+.05,this.halfWidth*1.23)
-    const proposed=d.x+this.sideways*dt
+    const proposed=d.x+(this.sideways+d.sway)*dt
+    d.recoil=approach(d.recoil,0,15*dt)
+    d.sway=approach(d.sway,0,11*dt)
     const touched=Math.abs(proposed)>boundary
     const cap=guard?Math.min(boundary,limit-.55):boundary
     d.x = clamp(proposed,-cap,cap)
     if(touched&&this.sideways*d.x>0)this.sideways=0
+    if(touched && !this.grass && !guard)d.sway=-Math.sign(d.x)*Math.min(4,Math.abs(d.speed)*.16)
     this.contacts(oldX,prev,cap,takeover)
     const travelled = Math.hypot(d.s-prev,d.x-oldX)
     d.distance += travelled
     if (d.ads) d.stats['ADS 里程 (km)'] += travelled/1000
-    this.cameras(prev,oldX,dt)
+    if((d.s-prev)*d.speed>0)this.cameras(prev,oldX,dt)
     if ((touched||Math.abs(d.x)>limit) && !guard) {
       if (!this.grass) {
         this.grass = true
