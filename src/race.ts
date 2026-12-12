@@ -40,7 +40,7 @@ export class Race {
   }
   constructor(private studio:Studio,private p:Profile,private sim:Simulation,paint:number,private home:Action,private restart:Action,private settings:(back:Action)=>void){
     const car=sim.state.car,plate='缅A·'+p.plate
-    this.scene.environment=studio.env
+    this.scene.environment=studio.streetEnv()
     this.scene.environmentIntensity=.75
     const sun=new T.DirectionalLight(0xfff5e2,2.2)
     sun.position.set(40,65,25)
@@ -48,7 +48,7 @@ export class Race {
     this.city=new City(this.scene,plate,matchMedia('(pointer:coarse)').matches||innerHeight<550)
     this.car=createCar(car.id,car.colors[paint],plate)
     this.wheel=createWheel(car.id);this.wheel.visible=false
-    this.body.add(this.car,shade(2.05,5));this.scene.add(this.body,this.wheel)
+    this.body.add(this.car,shade(car.id));this.scene.add(this.body,this.wheel)
     this.hud=new Hud(sim,()=>this.pause(),()=>this.pause(true))
     this.tasks=new Tasks(sim)
     window.addEventListener('keydown',this.key)

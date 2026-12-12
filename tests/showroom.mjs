@@ -17,7 +17,12 @@ try {
   const ids=['mu7','m10','v800','tm3','sui','mega']
   const crop={x:433,y:95,width:827,height:501}
   const sheet=new PNG({width:3*413,height:6*250})
-  const draw=async()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  const painted=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  async function draw(){
+    await painted()
+    await page.waitForFunction(()=>document.getElementById('stage').width>innerWidth*1.75)
+    await painted()
+  }
   async function spin(dx) {
     await page.mouse.move(789,300);await page.mouse.down()
     await page.mouse.move(789+dx,300,{steps:4});await page.mouse.up()
@@ -25,6 +30,7 @@ try {
   }
   for(const [i,id] of ids.entries()){
     await page.locator('.choice').nth(i).click()
+    await draw()
     let prev,angle=2.28
     for(const [j,to] of [2.28,Math.PI/2,.73].entries()){
       if(j)await spin((to-angle)/.012)
@@ -40,6 +46,7 @@ try {
   }
   await writeFile(`${out}/fleet.png`,PNG.sync.write(sheet))
   await page.locator('#next').click()
+  await draw()
   const before=await page.screenshot({clip:crop})
   await page.locator('.paint button').nth(1).click();await draw()
   const after=await page.screenshot({clip:crop})

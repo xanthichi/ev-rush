@@ -1,5 +1,5 @@
 import { Bodywork, lin, metal, tau, type P } from './geometry'
-import { CanvasTexture, DoubleSide, MeshBasicMaterial, SRGBColorSpace } from 'three'
+import { CanvasTexture, DoubleSide, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace } from 'three'
 
 interface Silhouette {
   length:number; width:number; height:number; radius:number; wheelbase:number; belt:number;
@@ -54,12 +54,47 @@ export function registration(value:string) {
   })
 }
 
+// One atlas for the sidewall and spinner, shared by all four wheels.
+function sidewall(id:string,r:number,body:Bodywork){
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=512
+  const c=canvas.getContext('2d')!
+  c.translate(256,256)
+  const dial=c.createRadialGradient(0,0,202,0,0,255)
+  dial.addColorStop(0,'#101113');dial.addColorStop(.34,'#1a1c1f')
+  dial.addColorStop(.8,'#161719');dial.addColorStop(1,'#0f1011')
+  c.fillStyle=dial;c.fillRect(-256,-256,512,512)
+  c.strokeStyle='#393939'
+  for(const radius of [208,213,246,250]){
+    c.beginPath();c.arc(0,0,radius,0,tau);c.stroke()
+  }
+  c.font='bold italic 17px Arial';c.textAlign='center';c.fillStyle='#454648'
+  for(const [i,word] of [id==='mu7'?'SPORT R':id==='tm3'?'VECTOR S':'TOURING', 'RADIAL', 'EV MOTION', 'XL'].entries()){
+    c.save();c.rotate(i*tau/4-(word.length-1)*.032)
+    for(const letter of word){c.fillText(letter,0,-223);c.rotate(.064)}
+    c.restore()
+  }
+  c.save();c.scale(.35,.35);c.translate(-50,-50)
+  c.fillStyle='#dbdfe3';c.fill(new Path2D((shapes[id]??shapes.mu7).mark),'evenodd');c.restore()
+  const map=new CanvasTexture(canvas)
+  map.colorSpace=SRGBColorSpace;map.anisotropy=4
+  const tire=new MeshStandardMaterial({map,roughness:.62,side:DoubleSide})
+  const annulus=(inner:number,outer:number,offset:number)=>{
+    const scale=outer<.1?.5/r:.537/r
+    body.grid(tire,64,2,(u,v)=>{
+      const dist=lin(inner,outer,v)
+      return [r*(offset+.003*Math.sin(Math.PI*v)),r*dist*Math.sin(u*tau),r*dist*Math.cos(u*tau)]
+    },([,y,z])=>[.5-z*scale,.5+y*scale])
+  }
+  annulus(.753,.927,.336);annulus(0,.071,.355)
+}
+
 // Tyre profile is spun around the X axle; paired spokes and hub have separate finishes.
 export function createWheel(id:string) {
   const {radius:r,blades} = shapes[id] || shapes.mu7
   const bw = new Bodywork()
   const sport=id==='mu7'||id==='tm3', disc=id==='v800',chamfer=id==='m10'||id==='sui'
-  const rubber=metal(0x161719,.01,.75), rim=metal(sport?0x171a20:0x2a3036,.67,.26)
+  const rubber=metal(0x101113,.01,.73), rim=metal(sport?0x1e2024:0x2a3036,.73,.223)
   const accent=metal(id==='mu7'?0x8d9296:0xc3cbd3,.75,.21), rotor=metal(0x787c81,.49,.39)
   const point=(x:number,radius:number,angle:number):P=>[x*r,Math.sin(angle)*radius*r,Math.cos(angle)*radius*r]
   const profile=(m:typeof rim,path:number[][])=>{
@@ -69,15 +104,17 @@ export function createWheel(id:string) {
     })
   }
   profile(rubber,[[-.29,.72],[-.325,.93],[-.27,.99],[-.20,1],[-.12,.983],[-.105,1],[.1,1],[.12,.982],[.15,1],[.22,1],[.28,.99],[.32,.95],[.331,.89],[.316,.728]])
-  profile(rubber,[[.33,.922],[.335,.929],[.33,.935]])
-  profile(rubber,[[.325,.813],[.335,.823],[.328,.831]])
+  sidewall(id,r,bw)
+  profile(rubber,[[.333,.921],[.34,.931],[.327,.94]])
+  profile(rubber,[[.327,.758],[.34,.766],[.333,.772]])
   // Small sidewall ribs wrap around to the tread, without a separate texture.
   for(let i=0;i<48;i++){
     const a=i*tau/48
     bw.grid(rubber,1,2,(u,v)=>point(.33-.105*v*v,.938+.063*v,a+.018*u-.06*v))
   }
   profile(rim,[[-.28,.73],[.329,.73],[.335,.69],[.299,.662],[-.28,.662]])
-  profile(accent,[[.333,.735],[.337,.72],[.337,.705]])
+  profile(accent,[[.333,.743],[.342,.735],[.342,.724],[.337,.715]])
+  profile(rim,[[.337,.712],[.317,.686],[.281,.655]])
   profile(rotor,[[.112,0],[.112,.587],[.126,.59],[.149,.577],[.149,.08],[.156,0]])
   if(sport)for(let i=0;i<18;i++){
     for(const offset of [0,1]){
@@ -91,7 +128,8 @@ export function createWheel(id:string) {
   profile(rim,[[.349,.071],[.351,.064],[.352,0]])
   for(let i=0;i<5;i++){
     const a=i*tau/5
-    bw.oval(accent,[.009,.009,.009],point(.338,.147,a))
+    bw.oval(rubber,[.013,.015,.015],point(.332,.157,a))
+    bw.oval(accent,[.011,.01,.01],point(.341,.157,a))
   }
   if(disc) {
     profile(accent,[[.34,.109],[.316,.28],[.343,.49],[.334,.52],[.339,.547],[.337,.582]])
@@ -101,16 +139,24 @@ export function createWheel(id:string) {
   for(let i=0;i<blades;i++){
     const a=i*tau/blades
     const blade=(u:number,v:number,d:number)=> {
-      const sweep=disc?0:id==='tm3'?.26:id==='mega'?.36:.092
-      const span=id==='tm3'?.51:id==='mega'?.7:chamfer?.49:.32
-      const angle = a+v**1.8*sweep+(u-.5)*tau/blades*lin(.84,span,v)
-      return point(.299+d+.025*Math.cos(v*tau),lin(.165,.7,v),angle)
+      const sweep=disc?0:id==='tm3'?.318:id==='mega'?.485:id==='mu7'?.003:.092
+      const span=id==='tm3'?.62:id==='mega'?.8:chamfer?.46:.305
+      const angle = a+v**1.8*sweep+(u-.5)*tau/blades*lin(.81,span,v)
+      return point(.267+d+.047*Math.cos((v+.07)*tau)+.044*v,lin(.17,.708,v),angle)
     }
-    bw.grid(rim,2,6,(u,v)=>blade(u,v,0))
-    for(const side of [0,1])bw.grid(rim,1,6,(u,v)=>blade(side,v,-u*.064))
-    bw.grid(accent,1,6,(u,v)=>blade(u*(chamfer?.48:.21),v,.01))
-    if (id==='mu7'||id==='sui')bw.grid(accent,2,5,(u,v)=>blade(.8+v*.77+u*.24,v,.008))
-    if(id==='tm3')bw.grid(rim,2,6,(u,v)=>blade(1.14+u*.36,v,.011))
+    bw.grid(rim,3,7,(u,v)=>blade(u,v,.014*Math.sin(u*Math.PI)))
+    for(const side of [0,1])bw.grid(rim,1,7,(u,v)=>blade(side,v,-u*.044))
+    bw.grid(accent,1,7,(u,v)=>blade(u*(chamfer?.47:.153),v,.005+.013*u))
+    if (id==='mu7'||id==='sui'){
+      const fork=(u:number,v:number,d=0)=>blade(.53+v*.92+u*.419,v,d)
+      bw.grid(rim,2,7,(u,v)=>fork(u,v,.011))
+      bw.grid(accent,1,7,(u,v)=>fork(u*.31,v,.021))
+      bw.grid(rim,1,7,(u,v)=>fork(1,v,.012-u*.062))
+    }
+    if(id==='tm3'){
+      bw.grid(rim,2,6,(u,v)=>blade(1.11+u*.282,v,.011))
+      bw.grid(accent,1,6,(u,v)=>blade(1.11+u*.066,v,.014))
+    }
     if(disc)bw.grid(accent,2,3,(u,v)=>blade(u*.65,.73+.27*v,.018))
   }
   const wheel=bw.finish()

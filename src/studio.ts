@@ -1,6 +1,7 @@
 import * as T from 'three'
-import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
 import {createCar} from './models'
+import {reflectionMap} from './models/lighting'
+import {shapes} from './models/shapes'
 import type {Car} from './contracts'
 
 export function release(group:T.Object3D){
@@ -13,16 +14,23 @@ export function release(group:T.Object3D){
   for(const m of materials){if('map' in m && m.map instanceof T.Texture)m.map.dispose();m.dispose()}
   group.removeFromParent()
 }
-export function shade(width:number,length:number){
+export function shade(id:string){
+  const {width,length,radius,wheelbase}=shapes[id]??shapes.mu7
   const canvas=document.createElement('canvas')
-  canvas.width=canvas.height=256
+  canvas.width=256;canvas.height=512
   const c=canvas.getContext('2d')!
-  c.filter='blur(12px)'
-  c.fillStyle='rgba(6,10,12,.82)'
-  c.beginPath();c.roundRect(37,35,182,186,29);c.fill()
-  c.filter='blur(4px)'
-  c.fillRect(48,49,160,157)
-  const plane=new T.Mesh(new T.PlaneGeometry(width*1.47,length*1.38),new T.MeshBasicMaterial({
+  const w=width+1.1,l=length+1.4
+  for(const [blur,alpha,margin] of [[18,.47,.02],[9,.78,.105],[4,.96,.22]]){
+    c.filter=`blur(${blur}px)`
+    c.fillStyle=`rgba(6,9,14,${alpha})`
+    const a=256*(width/2-margin)/w,b=512*(length/2-margin)/l
+    c.beginPath();c.roundRect(128-a,256-b,a*2,b*2,25);c.fill()
+  }
+  for(const x of [-1,1])for(const z of [-1,1]){
+    c.filter='blur(2px)'
+    c.beginPath();c.ellipse(128+x*(width/2-radius*.28)*256/w,256+z*wheelbase*256/l,15,17,0,0,Math.PI*2);c.fill()
+  }
+  const plane=new T.Mesh(new T.PlaneGeometry(w,l),new T.MeshBasicMaterial({
     map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1
   }))
   plane.rotation.x=-Math.PI/2;plane.position.y=.012;plane.renderOrder=2
@@ -93,52 +101,43 @@ function showroom(){
 export class Studio{
   renderer:T.WebGLRenderer
   env:T.Texture
+  private exterior?:T.Texture
+  streetEnv(){return this.exterior??=reflectionMap(this.renderer,true)}
   scene=new T.Scene()
   cam=new T.PerspectiveCamera(29,1,.1,100)
   body=new T.Group()
   spin=0
   dirty=true
+  private detailAt=Infinity
+  private baseScale=1
+  private stillScale=1
   thumbs=new Map<string,string>()
   constructor(canvas:HTMLCanvasElement){
     const r=this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'})
-    const pm=new T.PMREMGenerator(r)
-    const room=new RoomEnvironment()
-    // Horizontal softboxes give the clearcoat long, readable reflections across panels.
-    room.children.filter(o=>o instanceof T.Mesh&&o.material.emissiveIntensity>10)
-      .forEach(o=>{if(o instanceof T.Mesh)o.material.emissiveIntensity*=.21})
-    const panels=new T.BoxGeometry()
-    for(const side of [-1,1]){
-      const strip=new T.Mesh(panels,new T.MeshBasicMaterial({color:new T.Color(5.8,6,6.5)}))
-      strip.scale.set(.1,1.9,21);strip.position.set(side*10,7.5,0);room.add(strip)
-      const overhead=new T.Mesh(panels,new T.MeshBasicMaterial({color:new T.Color(3.8,3.8,3.7)}))
-      overhead.scale.set(18,.1,1.25);overhead.position.set(0,11,side*4);room.add(overhead)
-      for(let i=-2;i<=2;i++){
-        const mullion=new T.Mesh(panels,new T.MeshBasicMaterial({color:0x101418}))
-        mullion.scale.set(.15,6,.22);mullion.position.set(side*9.7,6,i*4.25);room.add(mullion)
-      }
-    }
-    this.env=pm.fromScene(room,.009).texture;room.dispose();pm.dispose()
+    this.env=reflectionMap(r)
     this.scene.background=new T.Color('#e8ecee')
     this.scene.environment=this.env
-    this.scene.environmentIntensity=.8
+    this.scene.environmentIntensity=.95
     this.scene.add(showroom(),this.body,...this.lights())
     this.resize()
   }
   lights(){
-    const sun=new T.DirectionalLight('#fffaf1',1.4)
+    const sun=new T.DirectionalLight('#fffaf1',1.16)
     sun.position.set(-5,7,4)
     const rim=new T.DirectionalLight('#d2ecff',.95)
     rim.position.set(4,3,-4)
-    return [sun,rim,new T.HemisphereLight(0xffffff,0xa7b2b9,.5)]
+    return [sun,rim,new T.HemisphereLight(0xffffff,0x5e6270,.48)]
   }
   resize(scale=Math.min(devicePixelRatio,1.65)){
     const w=innerWidth,h=innerHeight,a=w/h
-    this.renderer.setPixelRatio(Math.min(scale,2100/w))
+    this.baseScale=Math.min(scale,2100/w)
+    this.stillScale=scale<.9?this.baseScale:Math.max(this.baseScale,Math.min(1.85,2560/w,Math.sqrt(4200000/(w*h))))
+    this.renderer.setPixelRatio(this.baseScale)
     this.renderer.setSize(w,h,false)
     this.cam.aspect=a
     this.cam.setViewOffset(w,h,-w*.133,h*.061,w,h)
     const z=Math.max(9.6,18.3/a)
-    this.cam.position.set(0,.84+.2*z,z)
+    this.cam.position.set(0,.84+.152*z,z)
     this.cam.lookAt(0,.77,0)
     this.cam.updateProjectionMatrix()
     this.dirty=true
@@ -154,13 +153,17 @@ export class Studio{
     const mirror=model.clone();mirror.scale.y=-1
     mirror.renderOrder=-4
     mirror.position.y=-.025
-    this.body.add(model,mirror,shade(2.05,5))
+    this.body.add(model,mirror,shade(car.id))
     this.scene.add(this.body)
     if(!same)this.spin=0
     this.dirty=true
   }
   draw(){
-    if(!this.dirty)return
+    const now=performance.now()
+    if(!this.dirty&&now<this.detailAt)return
+    const scale=this.dirty?this.baseScale:this.stillScale
+    if(this.renderer.getPixelRatio()!==scale)this.renderer.setPixelRatio(scale)
+    this.detailAt=this.dirty&&this.stillScale>this.baseScale?now+115:Infinity
     this.body.rotation.y=2.28+this.spin
     this.renderer.render(this.scene,this.cam)
     this.dirty=false
@@ -172,7 +175,7 @@ export class Studio{
     scene.environment=this.env
     const model=createCar(car.id,car.colors[0],'缅A·D88888')
     model.rotation.y=1.99
-    const shadow=shade(2,5);shadow.rotation.z=1.99
+    const shadow=shade(car.id);shadow.rotation.z=1.99
     scene.add(model,shadow,...this.lights())
     camera.position.set(0,2,6.7);camera.lookAt(0,.82,0)
     const r=this.renderer, old=r.getRenderTarget(),target=new T.WebGLRenderTarget(336,140)

@@ -36,13 +36,15 @@ export class Bodywork {
     mesh.dispose()
   }
 
-  grid(mat: Material, w: number, h: number, surface: Surface) {
+  grid(mat: Material, w: number, h: number, surface: Surface, project?: (p:P)=>[number,number]) {
     const points: number[] = [], uvs: number[] = [], indices: number[] = []
     for (let j = 0; j <= h; j++) {
       for (let i = 0; i <= w; i++) {
         const u = i / w, v = j / h
-        points.push(...surface(u, v))
-        uvs.push(u, v)
+        const p=surface(u,v)
+        points.push(...p)
+        if(project)uvs.push(...project(p))
+        else uvs.push(u, v)
         if (j < h && i < w) {
           const a = j * (w + 1) + i, b = a + w + 1
           indices.push(a, a + 1, b, a + 1, b + 1, b)
