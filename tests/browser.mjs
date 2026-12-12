@@ -99,6 +99,23 @@ async function check(mobile){
   })
   console.log(mode,'moving pixels',delta,perf)
   assert.ok(perf.fps>0)
+  if(await page.evaluate(()=>!!window.testDrive)){
+    for(const [t,v,expected] of [[15,12,''],[15,20,'超速'],[36,12,'闯红灯']]){
+      await page.evaluate(([elapsed,speed])=>{
+        const d=window.testDrive.state
+        d.npcs.length=0
+        Object.assign(d,{s:325,x:2,elapsed,speed,gear:'D',photo:null,stars:0,violations:0})
+      },[t,v])
+      await page.waitForFunction(()=>window.testDrive.state.s>329.15)
+      assert.equal(await page.evaluate(()=>window.testDrive.state.violations),expected?1:0)
+      const reason=await get('citation').isVisible()?await get('citation').innerText():''
+      if(!expected)assert.equal(reason,'')
+      else assert.ok(reason.startsWith(expected),reason)
+      if(expected==='超速')assert.ok(!reason.includes('闯红灯'))
+      await shot(expected==='超速'?'speeding':expected?'red':'green')
+    }
+    await page.evaluate(()=>{window.testDrive.state.elapsed=0})
+  }
   await click('pause');await click('rescue');await click('pause');await click('home')
   assert.equal(await page.locator('.choice').count(),6)
   if(!mobile&&await page.evaluate(()=>!!window.testDrive)){

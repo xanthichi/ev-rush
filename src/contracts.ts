@@ -11,10 +11,12 @@ export interface NPC {
 export interface Controls { gas:boolean; brake:boolean; steer:number }
 export type Cue='horn'|'crash'|'fire'|'snap'|'wheel'|'camera'|'aeb'|'gear'|'pickup'|'drop'|'skid'|'beep'
 export type Task='tire'|'fire'|'code'
+export type Offence='闯红灯'|'逆行'|'超速'
 export interface Drive {
   car:Car; s:number; x:number; speed:number; yaw:number; gear:Gear; elapsed:number
   // speed is signed m/s. elapsed is in seconds. distance is total meters.
   distance:number; maxSpeed:number; hp:number; stars:number; violations:number; crashes:number
+  photo:{at:number;reasons:Offence[];speed:number;limit:number}|null
   npcs:NPC[]; task:Task|null; tail:string; stop:number|null; bubble:string
   ads:boolean; blind:boolean; aeb:boolean; broken:boolean; lostWheel:boolean
   braking:boolean; skidding:boolean; finished:boolean; failed:boolean

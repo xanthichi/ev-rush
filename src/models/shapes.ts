@@ -58,39 +58,60 @@ export function registration(value:string) {
 export function createWheel(id:string) {
   const {radius:r,blades} = shapes[id] || shapes.mu7
   const bw = new Bodywork()
-  const rubber=metal(0x17191c,.01,.72), rim=metal(0x22252c,.67,.26)
-  const accent=metal(id==='mu7'?0x747673:0xc3cbd3,.75,.22), rotor=metal(0x656873,.54,.39)
+  const sport=id==='mu7'||id==='tm3', disc=id==='v800',chamfer=id==='m10'||id==='sui'
+  const rubber=metal(0x161719,.01,.75), rim=metal(sport?0x171a20:0x2a3036,.67,.26)
+  const accent=metal(id==='mu7'?0x8d9296:0xc3cbd3,.75,.21), rotor=metal(0x787c81,.49,.39)
   const point=(x:number,radius:number,angle:number):P=>[x*r,Math.sin(angle)*radius*r,Math.cos(angle)*radius*r]
   const profile=(m:typeof rim,path:number[][])=>{
-    bw.grid(m,36,path.length-1,(u,v)=>{
+    bw.grid(m,56,path.length-1,(u,v)=>{
       const [x,y]=path[Math.round(v*(path.length-1))]
       return point(x,y,u*tau)
     })
   }
   profile(rubber,[[-.29,.72],[-.325,.93],[-.27,.99],[-.20,1],[-.12,.983],[-.105,1],[.1,1],[.12,.982],[.15,1],[.22,1],[.28,.99],[.32,.95],[.331,.89],[.316,.728]])
   profile(rubber,[[.33,.922],[.335,.929],[.33,.935]])
+  profile(rubber,[[.325,.813],[.335,.823],[.328,.831]])
+  // Small sidewall ribs wrap around to the tread, without a separate texture.
+  for(let i=0;i<48;i++){
+    const a=i*tau/48
+    bw.grid(rubber,1,2,(u,v)=>point(.33-.105*v*v,.938+.063*v,a+.018*u-.06*v))
+  }
   profile(rim,[[-.28,.73],[.329,.73],[.335,.69],[.299,.662],[-.28,.662]])
   profile(accent,[[.333,.735],[.337,.72],[.337,.705]])
-  profile(rotor,[[.112,0],[.112,.565],[.126,.571],[.149,.549],[.149,.08],[.156,0]])
+  profile(rotor,[[.112,0],[.112,.587],[.126,.59],[.149,.577],[.149,.08],[.156,0]])
+  if(sport)for(let i=0;i<18;i++){
+    for(const offset of [0,1]){
+      const angle=tau*(i+offset*.38)/18
+      const [x,y,z]=point(.15,.47+.071*offset,angle)
+      bw.grid(rubber,1,1,(u,v)=>[x,y+(u-.5)*.012,z+(v-.5)*.012])
+    }
+  }
   profile(rim,[[.16,0],[.19,.306],[.23,.289],[.24,.211],[.316,.175],[.321,0]])
-  profile(accent,[[.32,.109],[.329,.086],[.329,0]])
+  profile(accent,[[.321,.11],[.346,.095],[.348,.072],[.342,0]])
+  profile(rim,[[.349,.071],[.351,.064],[.352,0]])
   for(let i=0;i<5;i++){
     const a=i*tau/5
-    bw.oval(accent,[.009,.009,.009],point(.319,.147,a))
+    bw.oval(accent,[.009,.009,.009],point(.338,.147,a))
   }
-  if(id==='v800') {
-    profile(accent,[[.34,.109],[.316,.28],[.339,.547],[.337,.582]])
+  if(disc) {
+    profile(accent,[[.34,.109],[.316,.28],[.343,.49],[.334,.52],[.339,.547],[.337,.582]])
+    profile(rim,[[.336,.513],[.338,.531]])
     profile(accent,[[.335,.693],[.35,.685],[.348,.649]])
   }
   for(let i=0;i<blades;i++){
     const a=i*tau/blades
     const blade=(u:number,v:number,d:number)=> {
-      const angle = a+v*.175+(u-.5)*tau/blades*lin(.98,id==='tm3'?.62:.46,v)
-      return point(.302+d+.027*Math.cos(v*tau),lin(.165,.7,v),angle)
+      const sweep=disc?0:id==='tm3'?.26:id==='mega'?.36:.092
+      const span=id==='tm3'?.51:id==='mega'?.7:chamfer?.49:.32
+      const angle = a+v**1.8*sweep+(u-.5)*tau/blades*lin(.84,span,v)
+      return point(.299+d+.025*Math.cos(v*tau),lin(.165,.7,v),angle)
     }
-    bw.grid(rim,1,5,(u,v)=>blade(u,v,0))
-    bw.grid(accent,1,5,(u,v)=>blade(u*.24,v,.004))
-    if (id==='mu7' || id==='sui') bw.grid(accent,2,4,(u,v)=>blade(1.05+u*.19,v,.008))
+    bw.grid(rim,2,6,(u,v)=>blade(u,v,0))
+    for(const side of [0,1])bw.grid(rim,1,6,(u,v)=>blade(side,v,-u*.064))
+    bw.grid(accent,1,6,(u,v)=>blade(u*(chamfer?.48:.21),v,.01))
+    if (id==='mu7'||id==='sui')bw.grid(accent,2,5,(u,v)=>blade(.8+v*.77+u*.24,v,.008))
+    if(id==='tm3')bw.grid(rim,2,6,(u,v)=>blade(1.14+u*.36,v,.011))
+    if(disc)bw.grid(accent,2,3,(u,v)=>blade(u*.65,.73+.27*v,.018))
   }
   const wheel=bw.finish()
   wheel.name='wheel'

@@ -3,7 +3,7 @@ import {logo} from './models'
 import {audio} from './sound'
 import {time} from './profile'
 import {app,$,bind,hold,icon,tool} from './ui'
-import {track,segment,light} from './track'
+import {track,segment,light,indicatedSpeed} from './track'
 import './hud.css'
 
 const gears:Gear[]=['R','P','D']
@@ -37,6 +37,7 @@ export class Hud{
   private lastStars=-1
   private lastMap=-10
   private mapAt=0
+  private signals=''
   private lastTime=-1
   private lastGear=''
   constructor(private sim:Simulation,pause:()=>void,settings:()=>void){
@@ -53,6 +54,7 @@ export class Hud{
         ${['m10','v800'].includes(id)?'<button id="ads">开启 ADS</button>':''}</div></div>
       <div id="feet">${['gas','brake'].map((key,i)=>`<button id="${key}" class="pedal"><i></i><span>${i?'刹车':'油门'}</span></button>`).join('')}</div>
       <div id="speech" hidden></div><b id="aeb" hidden>请抬脚</b><b id="count"></b><div id="flash"></div>
+      <div id="citation" role="status" hidden>${icon('Camera',18)}<span></span></div>
     </section><section id="task"></section><div id="sleep"><button id="eye">${icon('Eye')}睁眼</button></div>
     <nav id="tools">${tool('settings','设置','Settings2')}${tool('pause','暂停','Pause')}</nav>`
     bind('#pause',pause);bind('#settings',settings)
@@ -155,11 +157,21 @@ export class Hud{
     if(d.elapsed-this.lastTime>.03){
       this.lastTime=d.elapsed
       $('#time').textContent=time(d.elapsed)
-      $('#speed').textContent=Math.abs(d.speed*3.6).toFixed(0)
+      $('#speed').textContent=String(indicatedSpeed(d.speed))
       $('#health b').textContent=String(Math.ceil(d.hp))
       $('#health div div').style.width=d.hp+'%'
     }
-    if(Math.abs(d.s-this.lastMap)>1||d.elapsed>this.mapAt){this.lastMap=d.s;this.mapAt=d.elapsed+.4;this.map()}
+    const photo=d.photo
+    const notice=$('#citation')
+    notice.hidden=!photo||d.elapsed-photo.at>=2.6
+    if(photo&&!notice.hidden&&notice.dataset.at!==String(photo.at)){
+      notice.dataset.at=String(photo.at)
+      $('#citation span').textContent=photo.reasons.map(r=>r==='超速'?`超速 ${photo.speed}/${photo.limit} km/h`:r).join(' · ')
+    }
+    const phases=track.crossings.map(s=>light(s,d.elapsed)[0]).join('')
+    if(Math.abs(d.s-this.lastMap)>1||d.elapsed>this.mapAt||this.signals!==phases){
+      this.signals=phases;this.lastMap=d.s;this.mapAt=d.elapsed+.4;this.map()
+    }
   }
   map(){
     const d=this.sim.state,m=$<HTMLCanvasElement>('#map canvas'),c=m.getContext('2d')!

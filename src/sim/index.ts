@@ -1,8 +1,9 @@
 import RAPIER from '@dimforge/rapier2d-compat'
-import type { Car, Controls, Drive, Gear, Simulation, Task } from '../contracts'
-import { light, segment, track } from '../track'
+import type { Car, Controls, Drive, Gear, Offence, Simulation, Task } from '../contracts'
+import { indicatedSpeed, light, segment, stopLine, track } from '../track'
+import { shapes } from '../models/shapes'
 import { events, type CarEvents } from './events'
-import { Traffic, approach, clamp, edge, halfSize, stopLine, type Actor } from './traffic'
+import { Traffic, approach, clamp, edge, halfSize, type Actor } from './traffic'
 
 let ready:Promise<void>|undefined
 export async function start(car:Car, rand:()=>number=Math.random):Promise<Simulation> {
@@ -14,7 +15,8 @@ class Trip implements Simulation {
   readonly state:Drive
   private readonly traffic:Traffic
   private readonly events:CarEvents
-  private readonly carShape = new RAPIER.Cuboid(.94,2.34)
+  private readonly carShape:RAPIER.Cuboid
+  private readonly halfLength:number
   private readonly shapes = new Map<string,RAPIER.Cuboid>()
   private sideways = 0
   private released = true
@@ -29,9 +31,12 @@ class Trip implements Simulation {
   private retired = false
 
   constructor(car:Car, private rand:()=>number) {
+    const model=shapes[car.id]??shapes.mu7
+    this.halfLength=model.length/2
+    this.carShape=new RAPIER.Cuboid(model.width/2,this.halfLength)
     const d:Drive = this.state = {
       car:{...car},s:0,x:2,speed:0,yaw:0,gear:'P',elapsed:0,
-      distance:0,maxSpeed:0,hp:100,stars:0,violations:0,crashes:0,
+      distance:0,maxSpeed:0,hp:100,stars:0,violations:0,crashes:0,photo:null,
       npcs:[],task:null,tail:'',stop:null,bubble:'',ads:false,blind:false,
       aeb:false,broken:false,lostWheel:false,braking:false,skidding:false,
       failed:false,finished:false,stats:{},cues:[],
@@ -50,6 +55,10 @@ class Trip implements Simulation {
     if (d.task || d.lostWheel || d.ads || d.gear===gear || Math.abs(d.speed)>1.1) return
     d.gear = gear
     d.speed = d.yaw = this.sideways = 0
+    if(gear==='P'){
+      this.lastAeb=-1
+      d.aeb=d.braking=false
+    }
     d.cues.push('gear')
   }
 
@@ -71,7 +80,7 @@ class Trip implements Simulation {
 
   rescue() {
     const d = this.state
-    if (d.task || d.finished || d.failed) return
+    if (d.task || d.lostWheel || d.finished || d.failed) return
     d.ads = d.blind = d.aeb = false
     d.x = 2
     d.speed = d.yaw = this.sideways = 0
@@ -106,16 +115,25 @@ class Trip implements Simulation {
     d.violations++
   }
 
-  private cameras(prev:number) {
+  private cameras(prev:number,oldX:number,dt:number) {
     const d = this.state
+    if(d.s===prev)return
+    const dir=Math.sign(d.s-prev)
     const check = (s:number,junction:boolean) => {
-      const pos = junction ? s-stopLine : s
-      if (!(prev<pos && d.s>=pos || prev>pos && d.s<=pos)) return
-      const before = d.violations
-      if (Math.abs(d.speed)*3.6 > segment(s).limit+.01) this.penalize(.5)
-      if (junction && light(s,d.elapsed)==='red') this.penalize(.5)
-      if (d.speed*d.x<0) this.penalize(.5)
-      if (d.violations>before) d.cues.push('camera')
+      // Judge entry once, at the leading bumper, not the later passage of the center.
+      const pos = junction ? s-dir*(stopLine+this.halfLength) : s
+      if ((prev-pos)*dir>=0 || (d.s-pos)*dir<0) return
+      const u=(pos-prev)/(d.s-prev)
+      const at=d.elapsed-dt*(1-u)
+      const speed=indicatedSpeed(d.speed),limit=segment(s).limit
+      const reasons:Offence[]=[]
+      if (junction && light(s,at)==='red') reasons.push('闯红灯')
+      if (speed>limit) reasons.push('超速')
+      if (dir*(oldX+(d.x-oldX)*u)<0) reasons.push('逆行')
+      if(!reasons.length)return
+      for(const _ of reasons)this.penalize(.5)
+      d.photo={at,reasons,speed,limit}
+      d.cues.push('camera')
     }
     for (const s of track.crossings) check(s,true)
     for (const s of track.highwayCameras) check(s,false)
@@ -205,7 +223,7 @@ class Trip implements Simulation {
       const ds = (a.s-d.s)*dir
       if (ds<0 || ds>165 || a.hit) continue
       const [rx,rs] = halfSize[a.kind]
-      const gap = ds-2.6-(a.cross ? rx : rs)
+      const gap = ds-this.halfLength-.15-(a.cross ? rx : rs)
       const t = clamp(gap/Math.max(v-a.vs*dir,1),0,1.2)
       const dx = d.x-a.x
       const width = 1.2+(a.cross ? rs : rx)
@@ -233,8 +251,8 @@ class Trip implements Simulation {
       if (ahead>0 && ahead<135) target = Math.min(target,Math.sqrt((s.limit/3.6)**2+9*ahead))
     }
     for (const c of track.crossings) {
-      const ahead = c-stopLine-d.s
-      if (ahead>=0 && ahead<80 && light(c,d.elapsed)!=='green') target=Math.min(target,Math.sqrt(10*Math.max(0,ahead-3)))
+      const ahead = c-stopLine-this.halfLength-d.s
+      if (ahead>0 && ahead<80 && light(c,d.elapsed)!=='green') target=Math.min(target,Math.sqrt(10*Math.max(0,ahead-.55)))
     }
     return target
   }
@@ -330,7 +348,7 @@ class Trip implements Simulation {
     const travelled = Math.hypot(d.s-prev,d.x-oldX)
     d.distance += travelled
     if (d.ads) d.stats['ADS 里程 (km)'] += travelled/1000
-    this.cameras(prev)
+    this.cameras(prev,oldX,dt)
     if (Math.abs(d.x)>limit && !guard) {
       if (!this.grass) {
         this.grass = true

@@ -1,10 +1,9 @@
 import type { Drive, NPC, NPCType } from '../contracts'
-import { light, segment, track } from '../track'
+import { light, segment, stopLine, track } from '../track'
 
 export const clamp = (x:number, lo:number, hi:number) => Math.max(lo, Math.min(x,hi))
 export const approach = (x:number, target:number, amount:number) => x + clamp(target-x,-amount,amount)
 export const edge = (s:number) => segment(s).lanes * 4
-export const stopLine = 11
 
 export interface Actor extends NPC {
   // direction is along the actor's own route; speed is absolute.

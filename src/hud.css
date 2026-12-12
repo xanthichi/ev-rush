@@ -11,6 +11,8 @@
 #stars svg{fill:var(--ink);stroke-width:1.5px}
 #stars div{position:absolute;left:0;display:flex;overflow:hidden;color:#ffdb4d}
 #stars div svg{fill:currentColor}
+#citation{display:flex;gap:7px;align-items:center;position:absolute;right:3%;top:calc(3.5% + 48px);background:var(--ink);color:white;padding:6px 10px;border-radius:5px;font-weight:600;font-size:14px;pointer-events:none}
+#citation svg{color:#ffcc51}
 #left,#feet,#pad{position:absolute;bottom:4%}
 #left{width:var(--w);height:var(--w);left:4%}
 #wheel,.rim{width:100%;height:100%;position:absolute;inset:0}
@@ -80,6 +82,7 @@
 .results .row{display:flex;justify-content:space-between;line-height:1.8}
 .results footer{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
 @media(max-height:600px),(max-width:930px){
+ #citation{top:calc(3.5% + 35px);font-size:12px;padding:3px 6px}
  .race{--w:min(19vw,34vh)}#tools,#time,#health,#stars{height:31px;font-size:14px;gap:6px}
  #health,#time{padding:0 7px}#health svg,#stars svg{width:16px;height:16px}#stars{gap:0;right:calc(3% + 85px)}
  #pad{height:min(15vw,24vh);width:min(32vw,50vh);border-width:3px}

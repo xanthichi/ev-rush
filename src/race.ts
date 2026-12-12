@@ -2,6 +2,7 @@ import * as T from 'three'
 import {City} from './city'
 import type {Car,Simulation} from './contracts'
 import {createCar,createWheel,updateCar} from './models'
+import {shapes} from './models/shapes'
 import {Hud} from './hud'
 import {Tasks} from './tasks'
 import {start} from './sim'
@@ -72,7 +73,7 @@ export class Race {
     const menu=()=>{
       modal('暂停',`<div class="menu-buttons">
         <button id="resume">${icon('Play')}继续驾驶</button>
-        <button id="rescue" ${this.countdown>0||this.sim.state.task?'disabled':''}>${icon('Wrench')}救援 +15s</button>
+        <button id="rescue" ${this.countdown>0||this.sim.state.task||this.sim.state.lostWheel?'disabled':''}>${icon('Wrench')}救援 +15s</button>
         <button id="retry">${icon('RotateCcw')}重新驾驶</button>
         <button id="preferences">${icon('Settings2')}设置</button>
         <button id="home">${icon('House')}返回展厅</button></div>`,resume)
@@ -87,7 +88,8 @@ export class Race {
     const travel=d.finished?Math.min(24,Math.max(0,(this.end-2)*4)):0
     const s=d.s+travel,x=d.finished?T.MathUtils.lerp(d.x,2,Math.min(1,this.end)):d.x
     const reverse=d.gear==='R'
-    this.roll+=(d.finished&&travel>0?4:d.speed)*dt/.355
+    const model=shapes[d.car.id]??shapes.mu7
+    this.roll+=(d.finished&&travel>0?4:d.speed)*dt/model.radius
     this.pitch+=((d.braking?-.018:this.hud.controls.gas?.012:0)*Math.min(v/4,1)-this.pitch)*Math.min(1,7*dt)
     this.body.position.set(x,-Math.max(0,travel-7)*.17,-s)
     this.body.rotation.set(-.168*Math.min(1,Math.max(0,travel-6)/2),d.finished?0:d.yaw,0)
@@ -95,9 +97,9 @@ export class Race {
     this.car.position.y=d.lostWheel?-.115:0
     updateCar(this.car,{roll:this.roll,steer:this.hud.controls.steer,brake:d.braking,reverse,lostWheel:d.lostWheel,lights:track.time==='night'||track.weather!=='sunny'})
     if(d.lostWheel){
-      if(!this.lost)this.wheel.position.set(x-1,.36,-s-1.5)
+      if(!this.lost)this.wheel.position.set(x-model.width/2,model.radius,-s-model.wheelbase/2)
       this.lost+=dt;this.wheel.position.z-=dt*(v+4)
-      this.wheel.position.x-=dt*1.2;this.wheel.rotation.x-=dt*(v+4)/.36
+      this.wheel.position.x-=dt*1.2;this.wheel.rotation.x-=dt*(v+4)/model.radius
     }else this.lost=0
     this.wheel.visible=d.lostWheel&&this.lost<4
     this.shake=Math.max(0,this.shake-3*dt)

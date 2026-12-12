@@ -1,4 +1,4 @@
-import { segment, track } from '../track'
+import { segment, stopLine, track } from '../track'
 import { seeded } from './atlas'
 import { Batch, type Catalog } from './batch'
 
@@ -95,7 +95,7 @@ function crossingKit(b:Batch,s:number) {
     b.road((w+1.58+20)*dir,0,s,40,11.5)
     const z = s+dir*8
     for (let x=-w+.443;x<w;x+=.881) b.box(white,x,.011,z,.456,.011,3.322)
-    b.box(white,-dir*w/2,.012,s+dir*11,w,.014,.354)
+    b.box(white,-dir*w/2,.012,s+dir*stopLine,w,.014,.354)
     b.box(yellow,dir*(w+21),.012,s,37,.013,.149)
     b.box(white,dir*(w+1.118),.012,s,.289,.014,11.03)
     const pole = dir*(w+1.194)

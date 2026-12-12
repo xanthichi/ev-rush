@@ -117,6 +117,9 @@ test('a wheel detaches in the current lane, coasts and stops; the repair still c
   sim.step(.1,idle)
   assert.ok(d.lostWheel && !d.ads && !d.blind)
   assert.ok(d.speed>0 && d.s>s && d.x===x)
+  const elapsed=d.elapsed
+  sim.rescue()
+  assert.equal(d.elapsed,elapsed,'unavailable rescue should not charge 15 seconds during wheel loss')
   sim.step(2,gas)
   assert.equal(d.task,'tire')
   assert.equal(d.speed,0)
@@ -129,6 +132,32 @@ test('a wheel detaches in the current lane, coasts and stops; the repair still c
   assert.equal(d.hp,92.5)
   assert.equal(d.lostWheel,false)
   assert.equal(d.stats['更换轮胎'],1)
+})
+
+test('collision distance follows the selected player body length', async ()=>{
+  for(const [id,hits] of [['mega',1],['tm3',0]] as const){
+    const sim=await start(car(id),()=>.5),d=sim.state
+    sim.shift('D')
+    const front=d.npcs[0]
+    d.npcs.splice(1)
+    Object.assign(front,{kind:'car',s:4.98,x:d.x,lane:d.x,parked:5,speed:0})
+    d.speed=4
+    sim.step(.045,idle)
+    assert.equal(d.crashes,hits,id)
+    sim.dispose()
+  }
+})
+
+test('parking clears the emergency brake warning immediately',async()=>{
+  const sim=await start(car('v800'),()=>.5),d=sim.state
+  sim.shift('D')
+  Object.assign(d.npcs[0],{kind:'car',s:6,x:d.x,lane:d.x,parked:5,speed:0})
+  sim.step(.05,gas)
+  assert.equal(d.aeb,true)
+  sim.shift('P')
+  assert.equal(d.aeb,false)
+  assert.equal(d.braking,false)
+  sim.dispose()
 })
 
 test('collision fires are separate from the guaranteed Tm3 fire and fire damage reaches zero', async () => {

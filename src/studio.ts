@@ -103,17 +103,31 @@ export class Studio{
     const r=this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'})
     const pm=new T.PMREMGenerator(r)
     const room=new RoomEnvironment()
-    this.env=pm.fromScene(room,.035).texture;room.dispose();pm.dispose()
+    // Horizontal softboxes give the clearcoat long, readable reflections across panels.
+    room.children.filter(o=>o instanceof T.Mesh&&o.material.emissiveIntensity>10)
+      .forEach(o=>{if(o instanceof T.Mesh)o.material.emissiveIntensity*=.21})
+    const panels=new T.BoxGeometry()
+    for(const side of [-1,1]){
+      const strip=new T.Mesh(panels,new T.MeshBasicMaterial({color:new T.Color(5.8,6,6.5)}))
+      strip.scale.set(.1,1.9,21);strip.position.set(side*10,7.5,0);room.add(strip)
+      const overhead=new T.Mesh(panels,new T.MeshBasicMaterial({color:new T.Color(3.8,3.8,3.7)}))
+      overhead.scale.set(18,.1,1.25);overhead.position.set(0,11,side*4);room.add(overhead)
+      for(let i=-2;i<=2;i++){
+        const mullion=new T.Mesh(panels,new T.MeshBasicMaterial({color:0x101418}))
+        mullion.scale.set(.15,6,.22);mullion.position.set(side*9.7,6,i*4.25);room.add(mullion)
+      }
+    }
+    this.env=pm.fromScene(room,.009).texture;room.dispose();pm.dispose()
     this.scene.background=new T.Color('#e8ecee')
     this.scene.environment=this.env
-    this.scene.environmentIntensity=.92
+    this.scene.environmentIntensity=.8
     this.scene.add(showroom(),this.body,...this.lights())
     this.resize()
   }
   lights(){
-    const sun=new T.DirectionalLight('#fffaf1',1.98)
+    const sun=new T.DirectionalLight('#fffaf1',1.4)
     sun.position.set(-5,7,4)
-    const rim=new T.DirectionalLight('#d2ecff',1.1)
+    const rim=new T.DirectionalLight('#d2ecff',.95)
     rim.position.set(4,3,-4)
     return [sun,rim,new T.HemisphereLight(0xffffff,0xa7b2b9,.5)]
   }
@@ -123,21 +137,27 @@ export class Studio{
     this.renderer.setSize(w,h,false)
     this.cam.aspect=a
     this.cam.setViewOffset(w,h,-w*.133,h*.061,w,h)
-    const z=Math.max(9.2,17.5/a)
+    const z=Math.max(9.6,18.3/a)
     this.cam.position.set(0,.84+.2*z,z)
     this.cam.lookAt(0,.77,0)
     this.cam.updateProjectionMatrix()
     this.dirty=true
   }
   select(car:Car,paint:number,plate:string){
+    const same=this.body.name===car.id
+    if(same&&this.body.userData.color===car.colors[paint]&&this.body.userData.plate===plate)return
     release(this.body)
     this.body=new T.Group()
+    this.body.name=car.id
+    this.body.userData={color:car.colors[paint],plate}
     const model=createCar(car.id,car.colors[paint],plate)
     const mirror=model.clone();mirror.scale.y=-1
+    mirror.renderOrder=-4
     mirror.position.y=-.025
     this.body.add(model,mirror,shade(2.05,5))
     this.scene.add(this.body)
-    this.spin=0;this.dirty=true
+    if(!same)this.spin=0
+    this.dirty=true
   }
   draw(){
     if(!this.dirty)return

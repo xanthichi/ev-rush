@@ -64,12 +64,12 @@ function demo({ d }: EventContext): CarEvents {
 1. 路段按起点升序排列，从 `s:0` 开始。`limit >= 80` 使用高架/高速车流；要让隋有完整的 15 个招手点，请留足 30 至 60 km/h 的市区路段和路边停车空间。
 2. 调整 `traffic.ts` 里的 `kinds`、`expressKinds` 即可改变不同路段的车辆构成。数组中的重复次数是相对权重。驾驶性格在 `add()` 中抽取一次；斑马线闯灯概率在 `crossings()` 中单独判定。
 3. 新增交通参与者类型时，同时更新 `NPCType`、`halfSize`（半宽、半长，单位米）、`move()` 行为及 [场景中的模型](../src/city/traffic.ts)。`vx` 和 `vs` 是两个轴上的有符号速度，供 Rapier 判断相对运动。
-4. `track.crossings` 同时驱动信号灯和路口违法判定。`highwayCameras` 只查车速与方向。不要把同一位置同时登记成两类摄像头。
+4. `track.crossings` 同时驱动信号灯和路口违法判定。以车头越过对应方向停止线的时刻为准，在物理步内插值取灯色，车身随后通过不再检查。绿灯仍检查超速、逆行，测速和仪表共用 `indicatedSpeed()`。一次抓拍的各项原因保存在 `Drive.photo` 并短暂显示在通缉星下方。`highwayCameras` 只查车速与方向。不要把同一位置同时登记成两类摄像头。
 
 ## 验证修改
 
 ```sh
-node --import tsx --test tests/simulation.test.ts
+npm test
 npm run check
 ```
 

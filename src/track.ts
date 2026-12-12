@@ -5,6 +5,8 @@ export interface Track {
   crossings:number[]; highwayCameras:number[]
 }
 export let track:Track=home
+export const stopLine=11
+export const indicatedSpeed=(speed:number)=>Math.round(Math.abs(speed)*3.6)
 export function setTrack(value:Track){track=value}
 export const segment = (s:number) => track.segments.reduce((a,b)=>s>=b.s?b:a)
 export function light(s:number,elapsed:number):'green'|'yellow'|'red' {
