@@ -17,11 +17,13 @@ class Trip implements Simulation {
   private readonly events:CarEvents
   private readonly carShape:RAPIER.Cuboid
   private readonly halfLength:number
+  private readonly halfWidth:number
   private readonly shapes = new Map<string,RAPIER.Cuboid>()
   private sideways = 0
   private released = true
   private brakeFailed = false
   private grass = false
+  private blocked = false
   private peek = 0
   private faultAt = Infinity
   private disabled = 0
@@ -33,7 +35,8 @@ class Trip implements Simulation {
   constructor(car:Car, private rand:()=>number) {
     const model=shapes[car.id]??shapes.mu7
     this.halfLength=model.length/2
-    this.carShape=new RAPIER.Cuboid(model.width/2,this.halfLength)
+    this.halfWidth=model.width/2
+    this.carShape=new RAPIER.Cuboid(this.halfWidth+.07,this.halfLength+.045)
     const d:Drive = this.state = {
       car:{...car},s:0,x:2,speed:0,yaw:0,gear:'P',elapsed:0,
       distance:0,maxSpeed:0,hp:100,stars:0,violations:0,crashes:0,photo:null,
@@ -86,6 +89,7 @@ class Trip implements Simulation {
     d.speed = d.yaw = this.sideways = 0
     d.elapsed += 15
     this.grass = false
+    this.blocked = false
     for (const a of this.traffic.actors) {
       if (Math.abs(d.x-a.x)<2.5 && Math.abs(d.s-a.s)<10 && !a.cross) a.s+=12
     }
@@ -158,34 +162,79 @@ class Trip implements Simulation {
     const graze = Math.abs(d.x-a.x)>1.45 || impact<5
     const force = clamp(impact/45,0,1)
     const damage = heavy ? 17.5+12.5*force : graze ? 1+1.5*force : 5+10*force
-    const velocity = Math.sign(d.speed)*Math.min(Math.abs(d.speed),Math.max(0,a.vs)+1)
-    d.speed = graze ? d.speed*.74 : velocity
-    this.sideways *= -.3
+    if(graze)d.speed*=.74
     this.crash(damage)
   }
 
-  private contacts(dt:number) {
+  private contacts(oldX:number,prev:number,boundary:number,protectedStop=false) {
     const d = this.state
-    if (Math.abs(d.speed)<.05) return
-    // Rapier sweeps both shapes over this substep. World s maps to physics +Y.
+    this.blocked=false
+    const guard=this.events.assist && this.disabled<=0
+    // Work in a frame relative to the player. The sweep includes both
+    // displacements, even if the player is stationary or in reverse.
+    const origin={x:0,y:0}
+    let collided=false
     for (const a of this.traffic.actors) {
-      if (a.kind==='passenger' || Math.abs(d.s-a.s)>10 || Math.abs(d.x-a.x)>6 || a.hit) continue
-      if (!a.cross && (a.s-d.s)*d.speed<0 && (d.speed-a.vs)*d.speed>0) continue
+      if (a.kind==='passenger' || Math.abs(d.s-a.s)>11 || Math.abs(d.x-a.x)>8) continue
       let shape = this.shapes.get(a.kind)
       if (!shape) {
         shape = new RAPIER.Cuboid(...halfSize[a.kind])
         this.shapes.set(a.kind,shape)
       }
-      const hit = this.carShape.castShape(
-        {x:d.x,y:d.s},d.yaw,{x:this.sideways,y:d.speed},
-        shape,{x:a.x-a.vx*dt,y:a.s-a.vs*dt},a.yaw,{x:a.vx,y:a.vs},0,dt,false,
-      )
-      if (!hit) continue
-      if (this.events.assist && this.disabled<=0) {
-        d.speed = this.sideways = 0
-        this.aeb(true)
-      } else this.bump(a)
-      break
+      const from={x:a.prevX-oldX,y:a.prevS-prev}
+      const to={x:a.x-d.x,y:a.s-d.s}
+      const delta={x:to.x-from.x,y:to.y-from.y}
+      const hit=this.carShape.castShape(origin,d.yaw,origin,shape,from,a.yaw,delta,0,1,false)
+      const contact=this.carShape.contactShape(origin,d.yaw,shape,to,a.yaw,0)
+      if(!hit&&!contact)continue
+      const c=Math.cos(d.yaw),s=Math.sin(d.yaw)
+      // A shape cast's normals are local, while contact normals are already world-space.
+      const n=hit&&hit.time_of_impact>0 ? {
+        x:hit.normal1.x*c-hit.normal1.y*s, y:hit.normal1.x*s+hit.normal1.y*c
+      } : contact?.normal1
+      if(!n)continue
+      const closing=-(n.x*delta.x+n.y*delta.y)
+      const depth=Math.max(0,-(contact?.distance??0),hit?(1-hit.time_of_impact)*closing:0)
+      if(depth<.00001)continue
+      collided=true
+      // The damage latch must not turn the other vehicle into a ghost.
+      if (!protectedStop&&!d.task&&!a.hit) {
+        if(guard)this.aeb(true)
+        else this.bump(a)
+      }
+      const player=Math.max(0,n.x*(d.x-oldX)+n.y*(d.s-prev))
+      const other=Math.max(0,n.x*(a.prevX-a.x)+n.y*(a.prevS-a.s))
+      const share=player>0?player/(player+other):0
+      const correction=depth+.003
+      d.x-=n.x*correction*share
+      d.s-=n.y*correction*share
+      a.x+=n.x*correction*(1-share)
+      a.s+=n.y*correction*(1-share)
+      if(Math.abs(n.y)>.65){
+        if(d.speed*n.y>0){
+          d.speed=Math.sign(d.speed)*clamp(a.vs*Math.sign(d.speed),0,Math.abs(d.speed))
+          this.blocked=true
+        }
+        if(!a.cross&&a.vs*n.y<0)a.speed=a.vs=0
+      }else{
+        if(this.sideways*n.x>0)this.sideways=0
+        if(a.vx*n.x<0)a.vx=0
+      }
+    }
+    if(!collided)return
+    // A second contact or the curb may consume part of the displacement.
+    // Keep the player in bounds, then give any remaining separation to traffic.
+    d.s=clamp(d.s,0,track.length)
+    d.x=clamp(d.x,-boundary,boundary)
+    for(const a of this.traffic.actors){
+      if(a.kind==='passenger'||Math.abs(d.s-a.s)>11||Math.abs(d.x-a.x)>8)continue
+      const shape=this.shapes.get(a.kind)
+      if(!shape)continue
+      const c=this.carShape.contactShape(origin,d.yaw,shape,{x:a.x-d.x,y:a.s-d.s},a.yaw,0)
+      if(c&&c.distance<0){
+        a.x+=c.normal1.x*(.003-c.distance)
+        a.s+=c.normal1.y*(.003-c.distance)
+      }
     }
   }
 
@@ -301,7 +350,8 @@ class Trip implements Simulation {
 
     const steer = d.ads ? clamp((this.lane()-d.x)*.48,-1,1) : input.steer
     const drift = this.events.drift?.() ?? 0
-    const maxLateral = Math.min(1,Math.abs(d.speed)/9) * (.1*d.car.handling)/(1+speed*.004)
+    const creep=this.blocked&&input.gas&&!braking&&d.gear!=='P'?5:0
+    const maxLateral = Math.min(1,Math.max(creep,Math.abs(d.speed))/9) * (.1*d.car.handling)/(1+speed*.004)
     const desired = sign*maxLateral*clamp(steer,-1,1)+drift
     this.sideways += (desired-this.sideways)*(1-Math.exp(-9*grip*dt))
     if (Math.abs(d.speed)<.05) this.sideways = 0
@@ -314,6 +364,7 @@ class Trip implements Simulation {
     d.elapsed += dt
     this.traffic.step(dt)
     if (d.task) {
+      this.contacts(d.x,d.s,Infinity,true)
       if (d.task==='fire') d.hp -= 2.5*dt
       return
     }
@@ -328,38 +379,47 @@ class Trip implements Simulation {
     this.events.update?.(dt,input)
     if (d.task || d.hp<=0) return
     const prev = d.s, oldX = d.x
-    if (this.events.takeover?.(dt)) {
+    const takeover=this.events.takeover?.(dt)??false
+    if (takeover) {
       this.sideways = 0
       d.skidding = false
       d.aeb = false
     } else {
       this.move(dt,input)
-      this.contacts(dt)
     }
     if (d.task) return
-    d.yaw = approach(d.yaw,-Math.atan2(this.sideways,Math.max(14,Math.abs(d.speed))),2*dt)
+    d.yaw = approach(d.yaw,this.blocked?0:-Math.atan2(this.sideways,Math.max(14,Math.abs(d.speed))),2*dt)
     d.maxSpeed = Math.max(d.maxSpeed,Math.abs(d.speed))
     d.s = clamp(d.s+d.speed*dt,0,track.length)
     if (d.s===0 && d.speed<0) d.speed = 0
     const limit = edge(d.s)
     const guard = this.events.assist && this.disabled<=0
-    const boundary = guard ? limit-.55 : limit+1.5
-    d.x = clamp(d.x+this.sideways*dt,-boundary,boundary)
+    const highway=segment(d.s).limit>=80
+    // The outside corner sweeps farther than the centerline during a turn.
+    const extent=this.halfWidth*Math.abs(Math.cos(d.yaw))+this.halfLength*Math.abs(Math.sin(d.yaw))
+    const margin=highway?1.2:track.crossings.some(c=>Math.abs(c-d.s)<16)?1.04:1.4
+    const boundary = limit+margin-Math.max(extent+.05,this.halfWidth*1.23)
+    const proposed=d.x+this.sideways*dt
+    const touched=Math.abs(proposed)>boundary
+    const cap=guard?Math.min(boundary,limit-.55):boundary
+    d.x = clamp(proposed,-cap,cap)
+    if(touched&&this.sideways*d.x>0)this.sideways=0
+    this.contacts(oldX,prev,cap,takeover)
     const travelled = Math.hypot(d.s-prev,d.x-oldX)
     d.distance += travelled
     if (d.ads) d.stats['ADS 里程 (km)'] += travelled/1000
     this.cameras(prev,oldX,dt)
-    if (Math.abs(d.x)>limit && !guard) {
+    if ((touched||Math.abs(d.x)>limit) && !guard) {
       if (!this.grass) {
         this.grass = true
-        const highway = segment(d.s).limit>=80
         const strength = clamp(Math.abs(d.speed)/45,0,1)
         if (!highway) this.events.onGrass?.()
         d.speed *= .55
         this.crash(highway ? 2.5+7.5*strength : 4+3.5*strength)
       }
-      d.speed = approach(d.speed,0,7*dt)
-    } else if (Math.abs(d.x)<limit-.25) this.grass = false
+      // Rolling drag fades at walking pace, so even reverse can pull off a verge.
+      d.speed = approach(d.speed,0,Math.min(7,Math.abs(d.speed)*.58)*dt)
+    } else if (Math.abs(d.x)<limit-.32 && Math.abs(d.x)<boundary-.25) this.grass = false
     if (d.s>=track.length && d.stop!==null) d.speed=0
     else if (d.s>=track.length && !d.lostWheel && !d.task && d.hp>0) {
       d.finished = true

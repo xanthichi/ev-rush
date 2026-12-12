@@ -7,6 +7,8 @@ export const edge = (s:number) => segment(s).lanes * 4
 
 export interface Actor extends NPC {
   // direction is along the actor's own route; speed is absolute.
+  prevX:number
+  prevS:number
   dir:number
   cross:boolean
   aggressive:boolean
@@ -21,8 +23,8 @@ export interface Actor extends NPC {
 }
 
 export const halfSize:Record<NPCType,[number,number]> = {
-  car:[.91,2.25], taxi:[.91,2.25], ride:[.91,2.25], van:[1,2.4], truck:[1.22,4.5],
-  bus:[1.22,5], heavy:[1.25,4.5], bike:[.37,.9], person:[.28,.28], passenger:[.28,.28],
+  car:[1.06,2.28], taxi:[1.06,2.28], ride:[1.06,2.28], van:[1,2.4], truck:[1.42,4.6],
+  bus:[1.27,5.04], heavy:[1.42,4.6], bike:[.39,.9], person:[.28,.28], passenger:[.28,.28],
 }
 
 const kinds:NPCType[] = ['car','car','car','car','van','taxi','ride','bus','bike','bike']
@@ -52,7 +54,7 @@ export class Traffic {
       : cross ? 8 : (kind === 'truck' || kind === 'bus' ? .89 : 1) * (.96+this.rand()*.04)
     const speed = kind === 'passenger' ? 0 : (cross || kind === 'bike' || kind === 'heavy') ? cruise : cruise * limit
     const actor:Actor = {
-      id:++this.serial, kind,x,s,dir,cross,cruise,speed,
+      id:++this.serial, kind,x,s,prevX:x,prevS:s,dir,cross,cruise,speed,
       yaw:cross ? -dir*Math.PI/2 : dir===1 ? 0 : Math.PI,
       aggressive:this.rand() < (kind==='bike' ? .7 : .1),
       lane:x, parked:0, action:2+this.rand()*6, hit:false, passed:false,
@@ -119,7 +121,7 @@ export class Traffic {
     if (a.kind==='passenger') return
     if (a.cross) {
       const near = Math.abs(d.s-a.s)<3.8 && (d.x-a.x)*a.dir>0 && Math.abs(d.x-a.x)<3.8
-      if (near && Math.abs(d.speed)<.5 && !a.hit) {
+      if (near && Math.abs(d.speed)<.5) {
         a.s = approach(a.s,d.s+(d.s>a.s ? -4 : 4),a.speed*dt)
       }
       a.vx = a.dir*a.speed
@@ -128,16 +130,15 @@ export class Traffic {
     }
     if (a.kind==='heavy') {
       const ds = a.s-d.s
-      if (d.task && ds>0 && ds<60 && Math.abs(d.x-a.x)<2.5) {
-        const alternative = d.x>0 ? -2 : 2
-        if (this.clear(a,alternative)) a.lane = alternative
-        else if (ds<=12) {
-          a.speed = 0
-          a.vs = 0
-          return
-        }
+      // An approaching truck stays committed to its lane until it makes
+      // contact. It yields earlier if a repair has already stopped the player.
+      if ((d.task || a.hit) && ds>0 && ds<60 && Math.abs(d.x-a.lane)<2.9) {
+        const lanes=edge(a.s)>4?[-6,-2,2,6]:[-2,2]
+        const free=lanes.filter(x=>Math.abs(x-d.x)>2.9&&this.clear(a,x))
+        a.lane=free.sort((x,y)=>Math.abs(x-a.x)-Math.abs(y-a.x))[0]??a.lane
       }
-      a.speed = approach(a.speed,a.cruise,6*dt)
+      const wait=(a.hit||d.task) && ds>0 && ds<12 && Math.abs(a.x-d.x)<2.9
+      a.speed = wait ? 0 : approach(a.speed,a.cruise,6*dt)
       a.vs = -a.speed
       a.vx = clamp((a.lane-a.x)*3,-6,6)
       a.x += a.vx*dt
@@ -185,7 +186,7 @@ export class Traffic {
     if (ahead>0 && ahead<65 && Math.abs(a.x-d.x)<rx+1.25) {
       const facing = (d.gear==='R' ? -1 : 1)!==a.dir
       const blocking = stopped || facing || a.speed>Math.abs(d.speed)+1
-      if (blocking && ahead<38 && Math.abs(a.lane-d.x)<rx+1.5) {
+      if (blocking && ahead<38 && !a.parked && Math.abs(a.lane-d.x)<rx+1.5) {
         const alternate = width>4 ? bypass : -2*a.dir
         if (this.clear(a,alternate) && (width>4 || d.task || d.gear==='P' || facing)) {
           a.lane = alternate
@@ -242,7 +243,10 @@ export class Traffic {
       if (a.hit && !a.cross && a.kind!=='heavy' && (Math.abs(d.s-a.s)>14 || Math.abs(d.x-a.x)>4)) a.hit=false
       if (a.kind!=='passenger' && (a.s<d.s-105 || a.s>d.s+380 || a.s>track.length-14 || (a.cross && a.x*a.dir>edge(a.s)+5))) {
         this.actors.splice(i,1)
-      } else this.move(a,dt)
+      } else {
+        a.prevX=a.x;a.prevS=a.s
+        this.move(a,dt)
+      }
     }
   }
 }

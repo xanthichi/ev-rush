@@ -169,7 +169,53 @@ async function check(mobile){
     await page.waitForFunction(()=>document.querySelector('#points')?.textContent.startsWith('-'))
     await shot('negative')
     await click('backHome');await click('history');await shot('history');await click('close')
-    await choose('mega');await inject({hp:0});await page.waitForSelector('#points')
+    await choose('mega')
+    await drag('shifter',0,45)
+    await page.evaluate(()=>{
+      const d=window.testDrive.state
+      Object.assign(d,{s:750,x:8.04,elapsed:66.52,speed:0})
+      d.npcs.length=0
+    })
+    await page.keyboard.down('w')
+    await page.waitForFunction(()=>window.testDrive.state.speed>1.2)
+    await shot('verge')
+    const wheel=await get('wheel').boundingBox()
+    await page.mouse.move(wheel.x+wheel.width*.5,wheel.y+10)
+    await page.mouse.down()
+    await page.mouse.move(wheel.x+10,wheel.y+wheel.height*.5,{steps:5})
+    await page.waitForFunction(()=>window.testDrive.state.x<7.2&&window.testDrive.state.s>752)
+    await page.mouse.up();await page.keyboard.up('w')
+    await shot('rejoined')
+    await page.evaluate(()=>{
+      const sim=window.testDrive,d=sim.state
+      d.speed=0
+      sim.shift('P')
+      Object.assign(d,{x:2,s:750,hp:100,crashes:0})
+      d.npcs.length=0
+      d.npcs.push({id:3000,x:2,s:770,dir:-1,lane:2,kind:'heavy',yaw:Math.PI,
+        cross:false,speed:23,cruise:23,vs:-23,vx:0,passed:false,hit:false})
+    })
+    await page.waitForFunction(()=>window.testDrive.state.crashes===1)
+    await shot('truck-contact')
+    await page.waitForFunction(()=>window.testDrive.state.npcs.some(a=>a.id===3000&&a.s<742))
+    const truck=await page.evaluate(()=>{
+      const d=window.testDrive.state
+      return [d.crashes,d.hp,d.s]
+    })
+    assert.equal(truck[0],1);assert.ok(truck[1]>=70&&truck[1]<=82.5)
+    assert.equal(truck[2],750)
+    await page.evaluate(()=>{
+      const d=window.testDrive.state
+      d.npcs.length=0
+      d.s=764
+      d.npcs.push({id:3001,kind:'person',x:-1,s:772,dir:1,cross:true,yaw:-Math.PI/2,
+        speed:1.6,vs:0,vx:1.6,hit:false})
+    })
+    await page.waitForFunction(()=>window.testDrive.state.npcs[0].x>-.75)
+    await shot('stride')
+    await page.waitForFunction(()=>window.testDrive.state.npcs[0].x>.35)
+    await shot('next-stride')
+    await inject({hp:0});await page.waitForSelector('#points')
     await shot('failed');await click('again');await page.waitForSelector('#count')
   }
   await page.close()

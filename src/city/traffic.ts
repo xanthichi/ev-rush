@@ -7,10 +7,20 @@ const shirts = [0xffb04f,0xeb7463,0x3d759e,0x56a992,0xe9eef3,0xf290c1]
 const black = 0x212531, steel = 0x989fa8
 const halfTurn = Math.PI / 2
 
+// A limb is anchored by its upper joint, with +s pointing forward in the
+// pedestrian's local frame. Positive pitch swings its lower end forward.
+function limb(b:Batch,color:number,x:number,y:number,s:number,length:number,angle:number,size:number){
+  const dy=length*Math.cos(angle),ds=length*Math.sin(angle)
+  b.box(color,x,y-dy/2,s+ds/2,size,length+.012,size,0,angle)
+  return {y:y-dy,s:s+ds}
+}
+
 function pedestrian(b:Batch, n:NPC, time:number) {
   const riding = n.kind === 'bike', waving = n.kind === 'passenger'
   const shirt = shirts[Math.abs(n.id) % shirts.length]
-  const h = riding ? .09 : 0
+  const walking=!riding&&!waving&&n.speed>.01
+  const phase=time*8+n.id
+  const h = riding ? .09 : walking ? .024*Math.sin(phase)**2 : 0
   b.shape('shadow',0xffffff,0,.018,0, .85,1,riding ? 2 : 1)
   if (riding) {
     for (const d of [-.59,.59]) {
@@ -30,15 +40,20 @@ function pedestrian(b:Batch, n:NPC, time:number) {
   b.box(0xe4b08b,0,1.56-h,0,.297,.355,.28)
   b.box(riding ? 0xf6c53c : black,0,1.72-h,-.02,.34,.154,.34)
   for (const side of [-1,1]) {
-    const sway = side * Math.sin(time * 9 + n.id) * (n.speed ? .4 : 0)
     const lift = waving && side === 1
     if (riding) {
       b.box(black,.13 * side,.58,.16,.145,.41,.17)
       b.box(shirt,.28 * side,1.072,.18,.13,.153,.54,0,.45)
     } else {
-      b.box(black,.124 * side,.429,sway*.38,.16,.86,.184,0,-sway)
-      b.box(shirt,.3 * side,lift ? 1.496 : 1.066,lift ? .15 : -sway*.24,
-        .143,.58,.17,0,lift ? .42 : sway,lift ? -.5 : side*.1)
+      const x=.115*side
+      const swing=walking?side*Math.sin(phase):0
+      const bend=walking?Math.max(0,side*Math.cos(phase)):0
+      const hip=.857-h
+      const knee=limb(b,black,x,hip,0,.393,swing*.305+bend*.36,.156)
+      const ankle=limb(b,black,x,knee.y,knee.s,.389,swing*.305-bend*.51,.142)
+      b.box(0x1c2026,x,ankle.y-.032,ankle.s+.04,.16,.084,.244)
+      if(lift)b.box(shirt,.3,1.496,.15,.143,.58,.17,0,.42,-.5)
+      else limb(b,shirt,.295*side,1.332-h,0,.56,-swing*.33,.138)
     }
   }
   if (waving) {
