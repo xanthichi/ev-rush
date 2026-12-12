@@ -1,0 +1,9 @@
+node_modules/
+artifacts/
+dist/
+output/
+.playwright-cli/
+*.pptx
+*.log
+*.local
+.env*

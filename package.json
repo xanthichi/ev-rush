@@ -1,0 +1,25 @@
+{
+  "name": "ev-rush",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "preview": "vite preview",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.21.0",
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.187.0",
+    "lucide": "^1.91.0",
+    "playwright": "^1.66.0",
+    "pngjs": "^7.0.0",
+    "three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}
