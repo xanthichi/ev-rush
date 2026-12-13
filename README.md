@@ -33,3 +33,7 @@ npm run dev -- --port 5264
 - `src/studio.ts`、`src/race.ts`：Three.js 展厅和驾驶镜头。
 - `src/hud.ts`、`src/tasks.ts`、`src/sound.ts`：操控、小游戏、Web Audio 音效。
 - `src/profile.ts`：计分与本地存档。
+
+## 相关网页
+b站视频https://www.bilibili.com/video/BV18dyPz4E8Q/
+论坛交流https://linux.do
